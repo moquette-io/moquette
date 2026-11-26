@@ -10,6 +10,7 @@ import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttSubscriptionOption;
 import io.netty.handler.codec.mqtt.MqttVersion;
 import io.netty.util.ReferenceCountUtil;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -18,10 +19,12 @@ import io.moquette.broker.subscriptions.Subscription;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.concurrent.TimeUnit;
 import org.assertj.core.api.Assertions;
 
 import static io.moquette.BrokerConstants.*;
 import static io.moquette.broker.Session.INFINITE_EXPIRY;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -67,9 +70,44 @@ public class SessionTest {
         testChannel.close();
     }
 
+    @Test
+    public void givenAnExpiredMessageInTheQueueWhenTheQueueIsDrainedThenItIsDroppedAndTheFollowingAreSent() {
+        final Topic destinationTopic = new Topic("/a/b");
+        // fill the inflight zone, so that the next messages are queued
+        for (int i = 0; i < INFLIGHT_WINDOW_SIZE; i++) {
+            sendQoS1To(client, destinationTopic, "Hello World " + i + "!");
+        }
+        final Instant expiry = Instant.now().plusMillis(500);
+        ByteBuf expiringPayload = sendQoS1To(client, destinationTopic, "Expiring while queued", expiry);
+        // it must expire while in the queue, not before: else it's dropped on enqueue and the drain is not exercised
+        assertFalse(queuedMessages.isEmpty(), "The expiring message must be queued before it expires");
+        assertEquals(1, expiringPayload.refCnt(), "The queued message must be retained by the queue");
+        // the message expiry is read from the wall clock
+        Awaitility.await().atMost(2, TimeUnit.SECONDS).until(() -> Instant.now().isAfter(expiry));
+        sendQoS1To(client, destinationTopic, "Still valid");
+
+        // Exercise
+        client.pubAckReceived(1);
+
+        // Verify
+        assertTrue(queuedMessages.isEmpty(), "The expired message must not stop the drain of the queue");
+        assertEquals(0, expiringPayload.refCnt(), "The expired message must be released");
+
+        // release the rest, to avoid leaking buffers
+        for (int i = 2; i <= INFLIGHT_WINDOW_SIZE + 1; i++) {
+            client.pubAckReceived(i);
+        }
+        client.closeImmediately();
+        testChannel.close();
+    }
+
     private ByteBuf sendQoS1To(Session client, Topic destinationTopic, String message) {
+        return sendQoS1To(client, destinationTopic, message, Instant.MAX);
+    }
+
+    private ByteBuf sendQoS1To(Session client, Topic destinationTopic, String message, Instant messageExpiry) {
         final ByteBuf payload = ByteBufUtil.writeUtf8(UnpooledByteBufAllocator.DEFAULT, message);
-        final SessionRegistry.PublishedMessage publishedMessage = new SessionRegistry.PublishedMessage(destinationTopic, MqttQoS.AT_LEAST_ONCE, payload, false, Instant.MAX);
+        final SessionRegistry.PublishedMessage publishedMessage = new SessionRegistry.PublishedMessage(destinationTopic, MqttQoS.AT_LEAST_ONCE, payload, false, messageExpiry);
         client.sendPublishOnSessionAtQos(publishedMessage);
         ReferenceCountUtil.release(payload);
         return payload;
