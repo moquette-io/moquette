@@ -145,11 +145,16 @@ public class QueuePool {
         final PagedFilesAllocator allocator = new PagedFilesAllocator(dataPath, pageSize, segmentSize, lastPage, lastSegment);
 
         final QueuePool queuePool = new QueuePool(allocator, dataPath, segmentSize);
-        queuePool.loadQueueDefinitions(checkpointProps);
+        final List<String> emptyQueues = queuePool.loadQueueDefinitions(checkpointProps);
         LOG.debug("Loaded queues definitions: {}", queuePool.queueSegments);
 
         queuePool.loadRecycledSegments(checkpointProps);
         LOG.debug("Recyclable segments are: {}", queuePool.recycledSegments);
+
+        // a queue whose reader consumed its last segment has none left: it's recreated empty, as a new one
+        for (String emptyQueue : emptyQueues) {
+            queuePool.getOrCreate(emptyQueue);
+        }
         return queuePool;
     }
 
@@ -188,13 +193,17 @@ public class QueuePool {
         return checkpointProps;
     }
 
-    private void loadQueueDefinitions(Properties checkpointProps) throws QueueException {
+    /**
+     * @return the names of the queues listed without segments, to be recreated empty.
+     */
+    private List<String> loadQueueDefinitions(Properties checkpointProps) throws QueueException {
         // structure of queues definitions in properties file:
         // queues.0.name = bla bla
         // queues.0.length = number of elements in the queue (not present in previous versions)
         // queues.0.segments = head (id_page, offset), (id_page, offset), ... tail
         // queues.0.head_offset = bytes offset from the start of the page where last data was written
         // queues.0.tail_offset = bytes offset from the start of the page where first data could be read
+        final List<String> emptyQueues = new ArrayList<>();
         boolean noMoreQueues = false;
         int queueId = 0;
         while (!noMoreQueues) {
@@ -205,6 +214,11 @@ public class QueuePool {
             }
             final QueueName queueName = new QueueName(checkpointProps.getProperty(queueKey));
             LinkedList<SegmentRef> segmentRefs = decodeSegments(checkpointProps.getProperty(String.format("queues.%d.segments", queueId)));
+            if (segmentRefs.isEmpty()) {
+                emptyQueues.add(queueName.name);
+                queueId++;
+                continue;
+            }
             final int numSegments = segmentRefs.size();
             queueSegments.put(queueName, segmentRefs);
             
@@ -244,6 +258,7 @@ public class QueuePool {
 
             queueId++;
         }
+        return emptyQueues;
     }
 
     private void loadRecycledSegments(Properties checkpointProps) throws QueueException {
@@ -313,6 +328,8 @@ public class QueuePool {
                 // recreate recycled segments between 2 used segments
                 recreatedSegments.addAll(recreateRecycledSegmentsBetween(prev, current));
             }
+            // the next hole starts after this used segment, not after the one before the hole
+            prev = current;
         }
         return recreatedSegments;
     }
@@ -367,6 +384,10 @@ public class QueuePool {
     }
 
     private LinkedList<SegmentRef> decodeSegments(String s) {
+        if (s == null || s.trim().isEmpty()) {
+            // a queue that consumed all its segments
+            return new LinkedList<>();
+        }
         final String[] segments = s.substring(s.indexOf("(") + 1, s.lastIndexOf(")"))
                 .split("\\), \\(");
 
@@ -447,6 +468,9 @@ public class QueuePool {
             checkpoint.setProperty("queues." + queueCounter + ".length", String.valueOf(queue.length()));
             checkpoint.setProperty("queues." + queueCounter + ".head_offset", String.valueOf(queue.currentHead().segmentOffset(segmentSize)));
             checkpoint.setProperty("queues." + queueCounter + ".tail_offset", String.valueOf(queue.currentTail().segmentOffset(segmentSize)));
+
+            // each queue has its own index: loadQueueDefinitions reads queues.0, queues.1, ... up to the first gap
+            queueCounter++;
         }
 
         final File propertiesFile = dataPath.resolve("checkpoint.properties").toFile();

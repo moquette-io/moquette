@@ -30,6 +30,7 @@ import java.util.concurrent.TimeoutException;
 import static io.moquette.broker.unsafequeues.Queue.LENGTH_HEADER_SIZE;
 import static io.moquette.broker.unsafequeues.QueueTest.generatePayload;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QueuePoolTest {
@@ -100,6 +101,63 @@ class QueuePoolTest {
 
         assertEquals("test", checkpoint.get("queues.0.name"), "Queue name must match");
         assertEquals("15", checkpoint.get("queues.0.head_offset"), "Queue head must be 16 bytes over the start");
+    }
+
+    @Test
+    public void reloadQueuePoolWithManyQueuesAndCheckEveryQueueKeepsItsContent() throws QueueException {
+        QueuePool queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        final String[] names = {"first", "second", "third"};
+        for (String name : names) {
+            final Queue queue = queuePool.getOrCreate(name);
+            queue.enqueue(ByteBuffer.wrap(name.getBytes(StandardCharsets.UTF_8)));
+            queue.force();
+        }
+        queuePool.close();
+
+        // reload
+        queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+
+        // verify
+        assertEquals(new HashSet<>(Arrays.asList(names)), queuePool.queueNames(),
+            "Every queue must be listed in the checkpoint");
+        for (String name : names) {
+            final Optional<ByteBuffer> payload = queuePool.getOrCreate(name).dequeue();
+            assertTrue(payload.isPresent(), "Queue " + name + " must keep its content");
+            assertEquals(name, StandardCharsets.UTF_8.decode(payload.get()).toString());
+        }
+        queuePool.close();
+    }
+
+    @Test
+    public void reloadQueuePoolWithAQueueThatConsumedAllItsSegments() throws QueueException {
+        QueuePool queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        // a message that fills its segment exactly: reading it consumes the queue's only segment
+        final Queue drained = queuePool.getOrCreate("drained");
+        final byte[] fillsTheSegment = new byte[SEGMENT_SIZE - LENGTH_HEADER_SIZE];
+        Arrays.fill(fillsTheSegment, (byte) 'a');
+        drained.enqueue(ByteBuffer.wrap(fillsTheSegment));
+        drained.force();
+        assertTrue(drained.dequeue().isPresent());
+        final Queue other = queuePool.getOrCreate("other");
+        other.enqueue(ByteBuffer.wrap("other".getBytes(StandardCharsets.UTF_8)));
+        other.force();
+        queuePool.close();
+
+        // reload
+        queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+
+        // verify
+        assertEquals(new HashSet<>(Arrays.asList("drained", "other")), queuePool.queueNames(),
+            "A queue without segments must be reloaded too, empty");
+        final Optional<ByteBuffer> otherPayload = queuePool.getOrCreate("other").dequeue();
+        assertTrue(otherPayload.isPresent(), "The other queue must keep its content");
+        assertEquals("other", StandardCharsets.UTF_8.decode(otherPayload.get()).toString());
+        final Queue reloaded = queuePool.getOrCreate("drained");
+        assertFalse(reloaded.dequeue().isPresent(), "The drained queue must be empty");
+        reloaded.enqueue(ByteBuffer.wrap("again".getBytes(StandardCharsets.UTF_8)));
+        reloaded.force();
+        assertEquals("again", StandardCharsets.UTF_8.decode(reloaded.dequeue().get()).toString());
+        queuePool.close();
     }
 
     private TreeSet<QueuePool.SegmentRef> asTreeSet(QueuePool.SegmentRef... segments) {
@@ -236,6 +294,99 @@ class QueuePoolTest {
 
         // Verify
         assertEquals((PAGE_SIZE - SEGMENT_SIZE) / SEGMENT_SIZE, holes.size());
+    }
+
+    @Test
+    public void checkRecreateTwoHolesBetweenThreeUsedSegmentsOnSamePage() throws QueueException {
+        final QueuePool queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        final QueuePool.SegmentRef first = new QueuePool.SegmentRef(0, 0);
+        final QueuePool.SegmentRef second = new QueuePool.SegmentRef(0, 2 * SEGMENT_SIZE);
+        final QueuePool.SegmentRef third = new QueuePool.SegmentRef(0, 4 * SEGMENT_SIZE);
+
+        // Exercise
+        final List<QueuePool.SegmentRef> holes = queuePool.recreateSegmentHoles(asTreeSet(first, second, third));
+
+        // Verify
+        assertEquals(2, holes.size(), "Only the two segments between the used ones are holes");
+        assertEquals(0, holes.get(0).pageId);
+        assertEquals(SEGMENT_SIZE, holes.get(0).offset);
+        assertEquals(0, holes.get(1).pageId);
+        assertEquals(3 * SEGMENT_SIZE, holes.get(1).offset);
+    }
+
+    @Test
+    public void checkRecreateTwoHolesBetweenThreeUsedSegmentsOnDifferentPages() throws QueueException {
+        final QueuePool queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        final QueuePool.SegmentRef first = new QueuePool.SegmentRef(0, 0);
+        final QueuePool.SegmentRef second = new QueuePool.SegmentRef(1, SEGMENT_SIZE);
+        final QueuePool.SegmentRef third = new QueuePool.SegmentRef(2, SEGMENT_SIZE);
+
+        // Exercise
+        final List<QueuePool.SegmentRef> holes = queuePool.recreateSegmentHoles(asTreeSet(first, second, third));
+
+        // Verify
+        final int segmentsInPage = PAGE_SIZE / SEGMENT_SIZE;
+        // the rest of page 0, the start of page 1, the rest of page 1 after the second, the start of page 2
+        assertEquals((segmentsInPage - 1) + 1 + (segmentsInPage - 2) + 1, holes.size());
+        for (QueuePool.SegmentRef used : Arrays.asList(first, second, third)) {
+            for (QueuePool.SegmentRef hole : holes) {
+                assertFalse(hole.pageId == used.pageId && hole.offset == used.offset,
+                    "A used segment can't be a hole: page " + used.pageId + " offset " + used.offset);
+            }
+        }
+    }
+
+    @Test
+    public void reloadQueuePoolWithInterleavedQueuesDoesntHandOutTheirSegmentsAgain() throws QueueException {
+        QueuePool queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        // each message fills a segment, so the two queues take turns: A 0, B 1, A 2, B 3, A 4
+        final Queue a = queuePool.getOrCreate("a");
+        final Queue b = queuePool.getOrCreate("b");
+        a.enqueue(ByteBuffer.wrap(segmentFullOf('1')));
+        b.enqueue(ByteBuffer.wrap(segmentFullOf('B')));
+        a.enqueue(ByteBuffer.wrap(segmentFullOf('2')));
+        b.enqueue(ByteBuffer.wrap(segmentFullOf('C')));
+        a.enqueue(ByteBuffer.wrap(segmentFullOf('3')));
+        a.force();
+        b.force();
+        // A reads two: segments 0 and 2 are free, 1, 3 and 4 are used
+        assertTrue(a.dequeue().isPresent());
+        assertTrue(a.dequeue().isPresent());
+        queuePool.close();
+
+        // reload, then a new queue takes every free segment there is
+        queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        final Queue other = queuePool.getOrCreate("other");
+        for (int i = 0; i < 4; i++) {
+            other.enqueue(ByteBuffer.wrap(segmentFullOf('x')));
+        }
+        other.force();
+
+        // verify: what B and A queued before the restart is still there
+        final Queue reloadedB = queuePool.getOrCreate("b");
+        assertSegmentFullOf('B', reloadedB.dequeue());
+        assertSegmentFullOf('C', reloadedB.dequeue());
+        assertSegmentFullOf('3', queuePool.getOrCreate("a").dequeue());
+        queuePool.close();
+    }
+
+    private static byte[] segmentFullOf(char c) {
+        final byte[] fillsTheSegment = new byte[SEGMENT_SIZE - LENGTH_HEADER_SIZE];
+        Arrays.fill(fillsTheSegment, (byte) c);
+        return fillsTheSegment;
+    }
+
+    private static void assertSegmentFullOf(char expected, Optional<ByteBuffer> payload) {
+        assertTrue(payload.isPresent(), "The queue must keep its content");
+        final ByteBuffer content = payload.get();
+        assertEquals(SEGMENT_SIZE - LENGTH_HEADER_SIZE, content.remaining(), "Content length");
+        int others = 0;
+        while (content.hasRemaining()) {
+            if (content.get() != (byte) expected) {
+                others++;
+            }
+        }
+        assertEquals(0, others, "Bytes overwritten in the segment of '" + expected + "'");
     }
 
     @Test
