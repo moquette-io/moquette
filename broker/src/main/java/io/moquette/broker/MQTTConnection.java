@@ -83,6 +83,7 @@ final class MQTTConnection {
     private volatile boolean connected;
     private final AtomicInteger lastPacketId = new AtomicInteger(0);
     private Session bindedSession;
+    private boolean connectionLostProcessed = false;
     private int protocolVersion;
     private Quota receivedQuota;
     private Quota sendQuota;
@@ -544,6 +545,12 @@ final class MQTTConnection {
             return;
         }
         NettyUtils.clientID(channel, clientId);
+        if (!channel.isActive()) {
+            // lost before the client ID was set on the channel, so handleConnectionLost couldn't route it here
+            LOG.debug("Connection of client {} lost while connecting", clientId);
+            processConnectionLostIfBound(clientId);
+            return;
+        }
 
         final boolean msgCleanSessionFlag = msg.variableHeader().isCleanSession();
         // [MQTT-3.2.2-2, MQTT-3.2.2-3, MQTT-3.2.2-6]
@@ -615,9 +622,9 @@ final class MQTTConnection {
                         LOG.trace("dispatch connection: {}", msg);
                     }
                 } else {
-                    // here the session should still be in CONNECTING state
-                    sessionRegistry.connectionClosed(bindedSession);
-                    LOG.error("CONNACK send failed, cleanup session and close the connection", future.cause());
+                    // the session, still CONNECTING, is closed by the connection lost that follows, on the session
+                    // loop (processConnectionLost)
+                    LOG.error("CONNACK send failed, close the connection", future.cause());
                     channel.close();
                 }
 
@@ -799,18 +806,29 @@ final class MQTTConnection {
         LOG.debug("Notifying connection lost event");
         postOffice.routeCommand(clientID, "CONN LOST", () -> {
             checkMatchSessionLoop(clientID);
-            if (isBoundToSession() || isSessionUnbound()) {
-                LOG.debug("Cleaning {}", clientID);
-                processConnectionLost(clientID);
-            } else {
-                LOG.debug("NOT Cleaning {}, bound to other connection.", clientID);
-            }
+            processConnectionLostIfBound(clientID);
             return null;
         });
     }
 
+    // once per connection: executeConnect and Netty's notification can both see the same loss
+    private void processConnectionLostIfBound(String clientID) {
+        if (connectionLostProcessed) {
+            return;
+        }
+        connectionLostProcessed = true;
+        if (isBoundToSession() || isSessionUnbound()) {
+            LOG.debug("Cleaning {}", clientID);
+            processConnectionLost(clientID);
+        } else {
+            LOG.debug("NOT Cleaning {}, bound to other connection.", clientID);
+        }
+    }
+
     // Invoked when a TCP connection drops and not when a client send DISCONNECT and close.
     private void processConnectionLost(String clientID) {
+        // a loss before the CONNACK leaves the session CONNECTING: complete it, so it's closed as a connected one
+        bindedSession.completeConnection();
         if (bindedSession.hasWill()) {
             postOffice.fireWill(bindedSession);
         }
