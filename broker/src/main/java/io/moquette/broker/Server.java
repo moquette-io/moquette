@@ -248,12 +248,7 @@ public class Server {
         subscriptions.init(subscriptionsRepository);
         final Authorizator authorizator = new Authorizator(authorizatorPolicy);
 
-        final int globalSessionExpiry;
-        if (config.getProperty(IConfig.PERSISTENT_CLIENT_EXPIRATION_PROPERTY_NAME) != null) {
-            globalSessionExpiry = (int) config.durationProp(IConfig.PERSISTENT_CLIENT_EXPIRATION_PROPERTY_NAME).toMillis() / 1000;
-        } else {
-            globalSessionExpiry = INFINITE_EXPIRY;
-        }
+        final int globalSessionExpiry = globalSessionExpirySeconds(config);
 
         final int sessionQueueSize = config.intProp(IConfig.SESSION_QUEUE_SIZE, 1024);
         final SessionEventLoopGroup loopsGroup = new SessionEventLoopGroup(interceptor, sessionQueueSize, metricsProvider);
@@ -739,5 +734,17 @@ public class Server {
 
     public FluentConfig withConfig() {
         return new FluentConfig(this);
+    }
+
+    /**
+     * The maximum session expiry, in seconds, from "persistent_client_expiration".
+     * Computed in seconds: in milliseconds an expiry longer than 24.8 days overflows an int.
+     */
+    static int globalSessionExpirySeconds(IConfig config) {
+        if (config.getProperty(IConfig.PERSISTENT_CLIENT_EXPIRATION_PROPERTY_NAME) == null) {
+            return INFINITE_EXPIRY;
+        }
+        final long seconds = config.durationProp(IConfig.PERSISTENT_CLIENT_EXPIRATION_PROPERTY_NAME).getSeconds();
+        return (int) Math.min(seconds, INFINITE_EXPIRY);
     }
 }
