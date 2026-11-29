@@ -507,6 +507,34 @@ final class MQTTConnection {
     }
 
     /**
+     * Takeover of a connected client's session: the existing MQTT5 client is sent DISCONNECT 0x8E [MQTT-3.1.4-3]
+     * and its will is published (the next sentence of MQTT5 3.1.4; in MQTT3 the existing connection is closed
+     * [MQTT-3.1.4-2] and 3.1.1 [MQTT-3.1.2-8] requires the will). Done on the session loop before the new CONNACK,
+     * so the will goes out before anything the new client publishes. A delayed will is dropped, as a new connection
+     * for the client id is opened before its delay elapsed [MQTT-3.1.2-8]. The will is then removed, so the later
+     * close of the old connection doesn't fire it. If publishing the will fails, the old connection is dropped and
+     * the new CONNECT refused, so the session isn't left half taken over and the client can retry.
+     */
+    private void takeOverSession(Session existing) {
+        LOG.debug("Session of client {} taken over by a new connection", existing.getClientID());
+        if (existing.hasWill()) {
+            try {
+                if (existing.getWill().delayInterval == 0) {
+                    postOffice.fireWill(existing);
+                }
+            } catch (RuntimeException ex) {
+                LOG.error("Failed to publish the will of client {} at the takeover of its session",
+                    existing.getClientID(), ex);
+                existing.dropConnection();
+                throw new SessionCorruptedException("Failed to publish the will of the taken over session");
+            } finally {
+                existing.updateSessionData(existing.getSessionData().withoutWill());
+            }
+        }
+        existing.notifyTakenOver();
+    }
+
+    /**
      * Invoked by the Session's event loop.
      * */
     private void executeConnect(MqttConnectMessage msg, String clientId, boolean serverGeneratedClientId,
@@ -528,6 +556,12 @@ final class MQTTConnection {
 
         final SessionRegistry.SessionCreationResult result;
         try {
+            final Session existing = sessionRegistry.retrieve(clientId);
+            // not DISCONNECTED: includes a session whose CONNACK is still being written
+            if (existing != null && !existing.disconnected()) {
+                takeOverSession(existing);
+            }
+
             LOG.trace("Binding MQTTConnection to session");
             result = sessionRegistry.createOrReopenSession(msg, clientId, this.getUsername());
             result.session.bind(this);
