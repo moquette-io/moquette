@@ -525,7 +525,9 @@ class Session {
             final SessionRegistry.PublishedMessage msgPub = (SessionRegistry.PublishedMessage) msg;
             if (msgPub.isExpired()) {
                 LOG.debug("Drop an expired message contained in the queue");
-                return;
+                // drop only this one, the following messages in the queue could be still valid
+                Utils.release(msg, "target session - drain queue drop expired");
+                continue;
             }
 
             if (currentPrincipalCannotRead(msgPub.topic)) {
