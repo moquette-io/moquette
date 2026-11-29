@@ -189,6 +189,26 @@ class Session {
         return status.compareAndSet(expected, newState);
     }
 
+    /**
+     * Tells the connected client that a new connection took over its session [MQTT-3.1.4-3], MQTT5 clients only.
+     */
+    void notifyTakenOver() {
+        final MQTTConnection connection = mqttConnection;
+        if (connection != null && connection.isProtocolVersion5()) {
+            connection.brokerDisconnect(MqttReasonCodes.Disconnect.SESSION_TAKEN_OVER);
+        }
+    }
+
+    /**
+     * Closes the connection of the session, if any; its close is then notified as a connection lost.
+     */
+    void dropConnection() {
+        final MQTTConnection connection = mqttConnection;
+        if (connection != null) {
+            connection.dropConnection();
+        }
+    }
+
     public void closeImmediately() {
         mqttConnection.dropConnection();
         mqttConnection = null;

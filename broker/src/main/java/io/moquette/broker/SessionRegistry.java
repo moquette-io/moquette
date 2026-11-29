@@ -304,13 +304,15 @@ public class SessionRegistry {
     private SessionCreationResult reopenExistingSession(MqttConnectMessage msg, String clientId,
                                                         Session oldSession, String username) {
         final boolean newIsClean = msg.variableHeader().isCleanSession();
+        // a session ending with its connection ends at the takeover: never resumed, even without Clean Start
+        final boolean endsWithTakenOverConnection = !oldSession.disconnected() && oldSession.expireImmediately();
         final SessionCreationResult creationResult;
         if (!oldSession.disconnected()) {
             oldSession.closeImmediately();
         }
 
-        if (newIsClean) {
-            // case 2, reopening existing session but with a clean session
+        if (newIsClean || endsWithTakenOverConnection) {
+            // case 2, a clean session, or a session ending with the connection taken over: a new session
             purgeSessionState(oldSession);
             // publish new session
             final Session newSession = createNewSession(msg, clientId);
@@ -321,8 +323,9 @@ public class SessionRegistry {
                 metricsProvider.removeOpenSession();
             }
 
-            LOG.trace("case 2, oldSession with same CId {} disconnected", clientId);
-            creationResult = new SessionCreationResult(newSession, CreationModeEnum.CREATED_CLEAN_NEW, true);
+            LOG.trace("case 2, oldSession with same CId {} replaced by a new session", clientId);
+            // also a session ended at the takeover: not present for the new connection [MQTT-3.2.2-3]
+            creationResult = new SessionCreationResult(newSession, CreationModeEnum.CREATED_CLEAN_NEW, false);
         } else {
             final boolean connecting = oldSession.assignState(SessionStatus.DISCONNECTED, SessionStatus.CONNECTING);
             if (!connecting) {
