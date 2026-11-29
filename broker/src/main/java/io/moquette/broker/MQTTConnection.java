@@ -1026,6 +1026,13 @@ final class MQTTConnection {
             return PostOffice.RouteResult.failed(clientId);
         }
 
+        // checked before retaining the message, so that nothing keeps a reference to a refused PUBLISH
+        if (checkIfAnyFilterInSubscriptionIsOversized(msg)) {
+            LOG.warn("PUBLISH received topic deeper than {}", BrokerConstants.MAX_TOPIC_DEPTH);
+            dropConnection();
+            return PostOffice.RouteResult.success(clientId, CompletableFuture.completedFuture(null));
+        }
+
         final Instant expiry = extractExpiryFromProperty(msg);
 
         // retain else msg is cleaned by the NewNettyMQTTHandler and is not available
@@ -1033,12 +1040,6 @@ final class MQTTConnection {
         Utils.retain(msg, PostOffice.BT_PUB_IN);
         final MqttPublishMessage finalMsg = msg;
 
-        if (checkIfAnyFilterInSubscriptionIsOversized(msg)) {
-            LOG.warn("PUBLISH received topic deeper than {}", BrokerConstants.MAX_TOPIC_DEPTH);
-            dropConnection();
-            return PostOffice.RouteResult.success(clientId, CompletableFuture.completedFuture(null));
-        }
-        
         switch (qos) {
             case AT_MOST_ONCE:
                 return postOffice.routeCommand(clientId, "PUB QoS0", () -> {
