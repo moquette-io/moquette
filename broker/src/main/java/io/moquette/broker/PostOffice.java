@@ -647,7 +647,6 @@ class PostOffice {
                 LOG.warn("Received not valid UTF-8 payload when payload format indicator was enabled (QoS0)");
                 Utils.release(msg,PostOffice.BT_PUB_IN + " - ok, invalid format");
                 connection.brokerDisconnect(MqttReasonCodes.Disconnect.PAYLOAD_FORMAT_INVALID);
-                connection.disconnectSession();
                 connection.dropConnection();
                 return CompletableFuture.completedFuture(null);
             }
@@ -704,7 +703,6 @@ class PostOffice {
                 LOG.warn("Received not valid UTF-8 content type (QoS1)");
                 Utils.release(msg,PostOffice.BT_PUB_IN + " - ok, qos1 invalid content type");
                 connection.brokerDisconnect(MqttReasonCodes.Disconnect.PROTOCOL_ERROR);
-                connection.disconnectSession();
                 connection.dropConnection();
 
                 return RoutingResults.preroutingError();

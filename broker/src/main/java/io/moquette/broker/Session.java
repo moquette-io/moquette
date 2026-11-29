@@ -621,11 +621,12 @@ class Session {
     }
 
     /**
-     * Disconnect the client from the broker, sending a disconnect and closing the connection
+     * Disconnect the client from the broker, sending a disconnect and closing the connection.
+     * The session is closed by the connection lost that follows, as for any connection the client didn't close
+     * with a DISCONNECT: its will is published and it is purged or tracked for expiration.
      * */
     public void disconnectFromBroker() {
         mqttConnection.brokerDisconnect(MqttReasonCodes.Disconnect.MALFORMED_PACKET);
-        disconnect();
     }
 
     @Override
