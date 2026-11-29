@@ -685,6 +685,12 @@ class PostOffice {
         final String clientId = connection.getClientId();
         if (!authorizator.canWrite(topic, username, clientId)) {
             LOG.error("MQTT client: {} is not authorized to publish on topic: {}", clientId, topic);
+            // acknowledge it anyway (MQTT-3.3.5-2 in 3.1.1, MQTT-3.3.4-1 in 5.0); MQTT5 can say why
+            if (connection.isProtocolVersion5()) {
+                connection.sendPubAck(messageID, MqttReasonCodes.PubAck.NOT_AUTHORIZED);
+            } else {
+                connection.sendPubAck(messageID);
+            }
             Utils.release(msg,PostOffice.BT_PUB_IN + " - ok, qos1 auth failed");
             return RoutingResults.preroutingError();
         }
@@ -1009,18 +1015,25 @@ class PostOffice {
         final Topic topic = new Topic(msg.variableHeader().topicName());
 
         final String clientId = connection.getClientId();
+        final int messageID = msg.variableHeader().packetId();
         if (!authorizator.canWrite(topic, username, clientId)) {
             LOG.error("MQTT client is not authorized to publish on topic: {}", topic);
+            // acknowledge it anyway (MQTT-3.3.5-2 in 3.1.1, MQTT-3.3.4-1 in 5.0); MQTT5 can say why
+            if (connection.isProtocolVersion5()) {
+                connection.refuseQos2Publish(messageID, MqttReasonCodes.PubRec.NOT_AUTHORIZED);
+            } else {
+                // the PUBREL that follows completes the flow and discards the stored message
+                connection.sendPubRec(messageID);
+            }
             Utils.release(msg,PostOffice.BT_PUB_IN + " - ok, phase 2 qos2 auth failed");
             // WARN this is a special case failed is empty, but this result is to be considered as error.
             return RoutingResults.preroutingError();
         }
 
-        final int messageID = msg.variableHeader().packetId();
         if (isPayloadFormatToValidate(msg)) {
             if (!validatePayloadAsUTF8(msg)) {
                 LOG.warn("Received not valid UTF-8 payload when payload format indicator was enabled (QoS2)");
-                connection.sendPubRec(messageID, MqttReasonCodes.PubRec.PAYLOAD_FORMAT_INVALID);
+                connection.refuseQos2Publish(messageID, MqttReasonCodes.PubRec.PAYLOAD_FORMAT_INVALID);
 
                 Utils.release(msg,PostOffice.BT_PUB_IN + " - ok, phase 2 qos2 invalid format");
                 return RoutingResults.preroutingError();

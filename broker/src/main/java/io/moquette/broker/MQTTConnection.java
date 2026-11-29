@@ -936,6 +936,66 @@ final class MQTTConnection {
         });
     }
 
+    /**
+     * A QoS1/2 PUBLISH on a reserved ($) topic is dropped but still answered, as a not authorized PUBLISH is
+     * ([MQTT-3.3.5-2] (3.1.1), [MQTT-3.3.4-1] (5.0)), else the client keeps it in flight. Answered from the
+     * session loop to stay ordered after earlier acknowledgements.
+     */
+    private PostOffice.RouteResult refuseReservedTopicPublish(String clientId, MqttQoS qos, int messageID) {
+        if (qos == AT_MOST_ONCE) {
+            return PostOffice.RouteResult.failed(clientId);
+        }
+        return postOffice.routeCommand(clientId, "PUB reserved topic", () -> {
+            checkMatchSessionLoop(clientId);
+            if (!isBoundToSession()) {
+                return null;
+            }
+            if (qos == AT_LEAST_ONCE) {
+                if (isProtocolVersion5()) {
+                    sendPubAck(messageID, MqttReasonCodes.PubAck.TOPIC_NAME_INVALID);
+                } else {
+                    sendPubAck(messageID);
+                }
+            } else {
+                if (isProtocolVersion5()) {
+                    // reason code >= 0x80 ends the QoS2 flow, no PUBREL follows
+                    sendPubRec(messageID, MqttReasonCodes.PubRec.TOPIC_NAME_INVALID);
+                } else if (receivedQuota.hasFreeSlots()) {
+                    // the PUBREL that follows releases a slot, as for any other QoS2 PUBLISH
+                    receivedQuota.consumeSlot();
+                    sendPubRec(messageID);
+                } else {
+                    // quota exceeded: close the connection; MQTT3 has no server DISCONNECT, the connection loss
+                    // closes the session and publishes the will
+                    LOG.warn("Client {} exceeded the quota {} processing QoS2, disconnecting it", clientId,
+                        receivedQuota);
+                    dropConnection();
+                }
+            }
+            return null;
+        });
+    }
+
+    /**
+     * Refuses a QoS2 PUBLISH the session already stored. A PUBREC with an error code ends the flow (MQTT5
+     * 4.3.3): no PUBREL will release the stored message and the receive slot, so they are released here.
+     */
+    void refuseQos2Publish(int messageID, MqttReasonCodes.PubRec reasonCode) {
+        final String clientId = getClientId();
+        postOffice.routeCommand(clientId, "PUBREC refused", () -> {
+            checkMatchSessionLoop(clientId);
+            if (!isBoundToSession()) {
+                // the session is bound elsewhere now: a PUBREL or its cleanup releases the stored message
+                return null;
+            }
+            bindedSession.receivedPubRelQos2(messageID);
+            // before the PUBREC: the client may reuse the slot as soon as it receives it
+            receivedQuota.releaseSlot();
+            sendPubRec(messageID, reasonCode);
+            return null;
+        });
+    }
+
     private boolean checkIfAnyFilterInSubscriptionIsOversized(MqttSubscribeMessage msg) {
         return msg.payload().topicSubscriptions().stream()
             .map(MqttTopicSubscription::topicFilter)
@@ -1023,7 +1083,7 @@ final class MQTTConnection {
 
         if (!topic.isEmpty() && topic.headToken().isReserved()) {
             LOG.warn("Avoid to publish on topic which contains reserved topic (starts with $)");
-            return PostOffice.RouteResult.failed(clientId);
+            return refuseReservedTopicPublish(clientId, qos, messageID);
         }
 
         final Instant expiry = extractExpiryFromProperty(msg);
