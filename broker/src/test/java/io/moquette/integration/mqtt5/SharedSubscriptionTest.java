@@ -334,10 +334,10 @@ public class SharedSubscriptionTest extends AbstractSubscriptionIntegrationTest 
         // subscribe client to shared subscription
         final Mqtt5BlockingClient subscriber = createCleanStartClient("subscriber1");
         subscribe(subscriber, fullSharedSubscriptionTopicFilter, MqttQos.AT_LEAST_ONCE);
+        final Mqtt5BlockingClient publisherClient = createPublisherClient();
         try (Mqtt5BlockingClient.Mqtt5Publishes publishes = subscriber.publishes(MqttGlobalPublishFilter.ALL)) {
 
             // verify subscribed to the shared receives a message
-            Mqtt5BlockingClient publisherClient = createPublisherClient();
             verifyPublishedMessage(publishes, v -> {
                 // push a message to the shared subscription
                 publish(publisherClient, "metric/temperature/living", MqttQos.AT_LEAST_ONCE);
@@ -345,13 +345,19 @@ public class SharedSubscriptionTest extends AbstractSubscriptionIntegrationTest 
 
             // disconnect the subscriber, so becuase it's clean, wipe all shared subscriptions
             subscriber.disconnect();
-
-            // verify that a publish on shared topic doesn't have any side effect
+        }
+        // the client knows from the CONNACK that its session ended with the connection, and terminates its
+        // publishes flow: verify with a new connection of the same client that a publish on the shared topic,
+        // while it's away or connected again, isn't routed to the ended session
+        publish(publisherClient, "metric/temperature/living", MqttQos.AT_LEAST_ONCE);
+        final Mqtt5BlockingClient reconnected = createNonCleanStartClient("subscriber1");
+        try (Mqtt5BlockingClient.Mqtt5Publishes publishes = reconnected.publishes(MqttGlobalPublishFilter.ALL)) {
             verifyNoPublish(publishes, v -> {
                 // push a message to the shared subscription
                 publish(publisherClient, "metric/temperature/living", MqttQos.AT_LEAST_ONCE);
-            }, Duration.ofSeconds(2), "Shared message must be received");
+            }, Duration.ofSeconds(2), "Shared message must not be received");
         }
+        reconnected.disconnect();
     }
 
     @Test

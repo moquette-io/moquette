@@ -561,6 +561,8 @@ final class MQTTConnection {
                 connAckPropertiesBuilder.responseInformation("/reqresp/response/" + clientId);
             }
 
+            setSessionExpiryIfNotTheRequested(connAckPropertiesBuilder, msg, result.session);
+
             if (receivedQuota.hasLimit()) {
                 connAckPropertiesBuilder.receiveMaximum(receivedQuota.getMaximum());
             }
@@ -659,6 +661,31 @@ final class MQTTConnection {
         return true;
     }
 
+    /**
+     * MQTT5 3.2.2.3.2 the CONNACK carries the Session Expiry Interval only when the broker uses another value
+     * than the CONNECT's (absent there means 0).
+     */
+    private static void setSessionExpiryIfNotTheRequested(ConnAckPropertiesBuilder builder, MqttConnectMessage msg,
+                                                          Session session) {
+        final int usedExpiry = session.getSessionData().expiryInterval();
+        final MqttProperties.MqttProperty<Integer> requestedExpiryProperty =
+            (MqttProperties.MqttProperty<Integer>) msg.variableHeader().properties()
+                .getProperty(MqttProperties.MqttPropertyType.SESSION_EXPIRY_INTERVAL.value());
+        final int requestedExpiry = requestedExpiryProperty != null ? requestedExpiryProperty.value() : 0;
+        if (usedExpiry == requestedExpiry) {
+            // also a request of 0x7FFFFFFF seconds, granted as it is
+            return;
+        }
+        // here Integer.MAX_VALUE is the broker's own infinite expiry, 0xFFFFFFFF on the wire
+        final int announcedExpiry = usedExpiry == Session.INFINITE_EXPIRY
+            ? BrokerConstants.INFINITE_SESSION_EXPIRY
+            : usedExpiry;
+        // equal when the broker's infinite expiry meets a request of 0xFFFFFFFF
+        if (announcedExpiry != requestedExpiry) {
+            builder.sessionExpiryInterval(announcedExpiry);
+        }
+    }
+
     private ConnAckPropertiesBuilder prepareConnAckPropertiesBuilder(boolean serverGeneratedClientId, String clientId) {
         final ConnAckPropertiesBuilder builder = new ConnAckPropertiesBuilder();
         // default maximumQos is 2, [MQTT-3.2.2-10]
@@ -668,7 +695,6 @@ final class MQTTConnection {
         }
 
         builder
-            .sessionExpiryInterval(BrokerConstants.INFINITE_SESSION_EXPIRY)
             .retainAvailable(true)
             .wildcardSubscriptionAvailable(true)
             .subscriptionIdentifiersAvailable(true)
