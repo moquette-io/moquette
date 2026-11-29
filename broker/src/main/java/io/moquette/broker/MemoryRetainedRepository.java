@@ -47,6 +47,8 @@ final class MemoryRetainedRepository implements IRetainedRepository {
         byte[] rawPayload = payloadToByteArray(msg);
         final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg));
         storage.put(topic, toStore);
+        // replaces what was retained on the topic, also a message with an expiry
+        storageExpire.remove(topic);
     }
 
     @Override
@@ -54,6 +56,8 @@ final class MemoryRetainedRepository implements IRetainedRepository {
         byte[] rawPayload = payloadToByteArray(msg);
         final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), expiryTime);
         storageExpire.put(topic, toStore);
+        // replaces what was retained on the topic, also a message without expiry
+        storage.remove(topic);
     }
 
     private static MqttProperties.MqttProperty[] extractPropertiesArray(MqttPublishMessage msg) {

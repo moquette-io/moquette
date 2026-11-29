@@ -19,11 +19,14 @@ package io.moquette.broker;
 import io.moquette.broker.subscriptions.Topic;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.mqtt.MqttMessageBuilders;
+import io.netty.handler.codec.mqtt.MqttPublishMessage;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.MatcherAssert.assertThat;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Collection;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -120,5 +123,42 @@ public class MemoryRetainedRepositoryTest {
 
         assertEquals(1, retainedMessages.size());
         assertEquals("foo/bar/baz", retainedMessages.iterator().next().getTopic().toString());
+    }
+
+    @Test
+    public void givenRetainedMessageWithoutExpiryWhenOneWithExpiryIsRetainedThenItReplacesIt() {
+        MemoryRetainedRepository repository = new MemoryRetainedRepository();
+        Topic topic = new Topic("presence/client");
+        repository.retain(topic, retainedPublish("presence/client", "online"));
+
+        repository.retain(topic, retainedPublish("presence/client", "offline"), Instant.now().plusSeconds(60));
+
+        assertRetainedOnly(repository, "presence/client", "offline");
+    }
+
+    @Test
+    public void givenRetainedMessageWithExpiryWhenOneWithoutExpiryIsRetainedThenItReplacesIt() {
+        MemoryRetainedRepository repository = new MemoryRetainedRepository();
+        Topic topic = new Topic("presence/client");
+        repository.retain(topic, retainedPublish("presence/client", "online"), Instant.now().plusSeconds(60));
+
+        repository.retain(topic, retainedPublish("presence/client", "offline"));
+
+        assertRetainedOnly(repository, "presence/client", "offline");
+    }
+
+    private static MqttPublishMessage retainedPublish(String topic, String payload) {
+        return MqttMessageBuilders.publish()
+            .qos(MqttQoS.AT_LEAST_ONCE)
+            .topicName(topic)
+            .retained(true)
+            .payload(Unpooled.copiedBuffer(payload, StandardCharsets.UTF_8))
+            .build();
+    }
+
+    private static void assertRetainedOnly(MemoryRetainedRepository repository, String topic, String payload) {
+        Collection<RetainedMessage> retainedMessages = repository.retainedOnTopic(topic);
+        assertEquals(1, retainedMessages.size(), "Only one message is retained on a topic");
+        assertEquals(payload, new String(retainedMessages.iterator().next().getPayload(), StandardCharsets.UTF_8));
     }
 }

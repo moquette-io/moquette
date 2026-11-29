@@ -47,6 +47,8 @@ public class H2RetainedRepository implements IRetainedRepository {
         byte[] rawPayload = payloadToByteArray(msg);
         final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg));
         retainedMap.put(topic, toStore);
+        // replaces what was retained on the topic, also a message with an expiry
+        retainedExpireMap.remove(topic);
     }
 
     private static MqttProperties.MqttProperty[] extractPropertiesArray(MqttPublishMessage msg) {
@@ -59,6 +61,8 @@ public class H2RetainedRepository implements IRetainedRepository {
         byte[] rawPayload = payloadToByteArray(msg);
         final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), expiryTime);
         retainedExpireMap.put(topic, toStore);
+        // replaces what was retained on the topic, also a message without expiry
+        retainedMap.remove(topic);
     }
 
     private static byte[] payloadToByteArray(MqttPublishMessage msg) {
