@@ -67,6 +67,7 @@ final class MQTTConnection {
 
     static final boolean sessionLoopDebug = Boolean.parseBoolean(System.getProperty("moquette.session_loop.debug", "false"));
     private static final int UNDEFINED_VERSION = -1;
+    private static final long NO_MAXIMUM_PACKET_SIZE = -1;
 
     private enum ConnectionStatus {
         CONNECTING, AUTHENTICATING, AUTHENTICATION_FAILED, AUTHENTICATED, CONNECTED, DISCONNECTED;
@@ -85,6 +86,7 @@ final class MQTTConnection {
     private Session bindedSession;
     private int protocolVersion;
     private Quota receivedQuota;
+    private long clientMaximumPacketSize = NO_MAXIMUM_PACKET_SIZE;
     private Quota sendQuota;
     private TopicAliasMapping aliasMappings;
     private AtomicReference<MqttConnectMessage> connectMessage = new AtomicReference<>();
@@ -392,6 +394,15 @@ final class MQTTConnection {
         }
 
         sendQuota = retrieveSendQuota(msg);
+        clientMaximumPacketSize = retrieveClientMaximumPacketSize(msg);
+        if (clientMaximumPacketSize == 0) {
+            // MQTT5 3.1.2.11.4 it's a Protocol Error to set the Maximum Packet Size to zero
+            LOG.warn("Client {} sent a CONNECT with Maximum Packet Size zero", clientId);
+            final ConnAckPropertiesBuilder builder = prepareConnAckPropertiesBuilder(false, clientId);
+            builder.reasonString("Maximum Packet Size can't be zero");
+            abortConnectionV5(CONNECTION_REFUSED_PROTOCOL_ERROR, builder);
+            return PostOffice.RouteResult.failed(clientId);
+        }
         connectMessage.set(msg);
         connectionStatus = ConnectionStatus.AUTHENTICATING;
         if (isProtocolVersion(msg, MqttVersion.MQTT_5)) {
@@ -488,6 +499,38 @@ final class MQTTConnection {
             return createQuota(BrokerConstants.RECEIVE_MAXIMUM);
         }
         return createQuota(receiveMaximumProperty.value());
+    }
+
+    private static long retrieveClientMaximumPacketSize(MqttConnectMessage msg) {
+        if (!isProtocolVersion(msg, MqttVersion.MQTT_5)) {
+            return NO_MAXIMUM_PACKET_SIZE;
+        }
+        MqttProperties.IntegerProperty maximumPacketSizeProperty = (MqttProperties.IntegerProperty) msg.variableHeader()
+            .properties()
+            .getProperty(MqttProperties.MqttPropertyType.MAXIMUM_PACKET_SIZE.value());
+        if (maximumPacketSizeProperty == null) {
+            return NO_MAXIMUM_PACKET_SIZE;
+        }
+        // four byte unsigned integer
+        return Integer.toUnsignedLong(maximumPacketSizeProperty.value());
+    }
+
+    /**
+     * MQTT-3.1.2-24 the server must not send to a MQTT5 client a packet bigger than the Maximum Packet Size the
+     * client announced in its CONNECT.
+     */
+    boolean exceedsClientMaximumPacketSize(String topic, MqttQoS qos, ByteBuf payload,
+                                           MqttProperties.MqttProperty... properties) {
+        if (clientMaximumPacketSize == NO_MAXIMUM_PACKET_SIZE) {
+            return false;
+        }
+        final long packetSize = MqttPacketSize.ofPublish(topic, qos, payload, isProtocolVersion5(), properties);
+        if (packetSize > clientMaximumPacketSize) {
+            LOG.debug("PUBLISH of {} bytes on topic {} not sent to client {}, its Maximum Packet Size is {}",
+                packetSize, topic, getClientId(), clientMaximumPacketSize);
+            return true;
+        }
+        return false;
     }
 
     // only for test

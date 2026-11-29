@@ -331,6 +331,11 @@ class Session {
         }
 
         MqttProperties.MqttProperty[] mqttProperties = publishRequest.updatePublicationExpiryIfPresentOrAdd();
+        if (mqttConnection.exceedsClientMaximumPacketSize(publishRequest.getTopic().toString(),
+                publishRequest.getPublishingQos(), publishRequest.getPayload(), mqttProperties)) {
+            // MQTT-3.1.2-25 discarded without sending it, as if it had completed sending it
+            return;
+        }
         MqttPublishMessage publishMsg = MQTTConnection.createPublishMessage(publishRequest.getTopic().toString(),
             publishRequest.getPublishingQos(), publishRequest.getPayload(), 0,
             publishRequest.retained, false, mqttProperties);
@@ -366,6 +371,13 @@ class Session {
         Utils.retain(publishRequest, "target session - forward to inflight or queue");
 
         if (canSkipQueue(localMqttConnectionRef)) {
+            MqttProperties.MqttProperty[] mqttProperties = publishRequest.updatePublicationExpiryIfPresentOrAdd();
+            if (localMqttConnectionRef.exceedsClientMaximumPacketSize(publishRequest.topic.toString(),
+                    publishRequest.getPublishingQos(), publishRequest.payload, mqttProperties)) {
+                // MQTT-3.1.2-25 discarded without sending it, as if it had completed sending it
+                Utils.release(publishRequest, "target session - exceeds client maximum packet size");
+                return;
+            }
             int packetId = localMqttConnectionRef.nextPacketId();
             takeSendSlot(packetId);
 
@@ -381,7 +393,6 @@ class Session {
                 inflightTimeouts.add(new InFlightPacket(packetId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
             }
 
-            MqttProperties.MqttProperty[] mqttProperties = publishRequest.updatePublicationExpiryIfPresentOrAdd();
             MqttPublishMessage publishMsg = MQTTConnection.createPublishMessage(
                 publishRequest.topic.toString(), publishRequest.getPublishingQos(),
                 publishRequest.payload, packetId, publishRequest.retained, false, mqttProperties);
@@ -537,6 +548,14 @@ class Session {
                 final MqttQoS qos = pubMsg.publishingQos;
                 final ByteBuf payload = pubMsg.payload;
                 final MqttProperties.MqttProperty<?>[] mqttProperties = pubMsg.mqttProperties;
+                if (mqttConnection.exceedsClientMaximumPacketSize(topic.toString(), qos, payload, mqttProperties)) {
+                    // a reconnected client could announce a smaller maximum: MQTT-3.1.2-25 discarded without
+                    // sending it, as if it had completed sending it
+                    inflightWindow.remove(notAckPacketId);
+                    releaseSendSlot(notAckPacketId);
+                    Utils.release(pubMsg, "target session - resend inflight exceeds client maximum packet size");
+                    continue;
+                }
                 // message fetched from map, but not removed from map. No need to duplicate or release.
                 MqttPublishMessage publishMsg = MQTTConnection.createNotRetainedDuplicatedPublishMessage(
                     notAckPacketId, topic, qos, payload, mqttProperties);
@@ -598,6 +617,14 @@ class Session {
                 continue;
             }
 
+            MqttProperties.MqttProperty[] mqttProperties = msgPub.updatePublicationExpiryIfPresentOrAdd();
+            if (mqttConnection.exceedsClientMaximumPacketSize(msgPub.topic.toString(), msgPub.publishingQos,
+                    msgPub.payload, mqttProperties)) {
+                // MQTT-3.1.2-25 discarded without sending it, as if it had completed sending it
+                Utils.release(msg, "target session - drain queue exceeds client maximum packet size");
+                continue;
+            }
+
             int sendPacketId = mqttConnection.nextPacketId();
             takeSendSlot(sendPacketId);
 
@@ -611,8 +638,6 @@ class Session {
                 LOG.info("Adding into inflight drain");
                 inflightTimeouts.add(new InFlightPacket(sendPacketId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
             }
-
-            MqttProperties.MqttProperty[] mqttProperties = msgPub.updatePublicationExpiryIfPresentOrAdd();
 
             MqttPublishMessage publishMsg = MQTTConnection.createNotRetainedPublishMessage(
                 msgPub.topic.toString(),
