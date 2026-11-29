@@ -61,6 +61,18 @@ public class H2PersistentQueueTest extends H2BaseTest {
         assertTrue(sut.isEmpty(), "after poll 2 elements inserted before, should be empty");
     }
 
+    @Test
+    public void givenAnEmptyQueueWhenDequeuedThenItStaysEmptyAndKeepsTheNextMessage() {
+        H2PersistentQueue sut = new H2PersistentQueue(this.mvStore, "test");
+
+        assertNull(sut.dequeue(), "an empty queue has nothing to dequeue");
+        assertTrue(sut.isEmpty(), "a dequeue on an empty queue must not change it");
+
+        sut.enqueue(createMessage("Hello"));
+        assertEquals("Hello", ((SessionRegistry.PublishedMessage) sut.dequeue()).getTopic().toString());
+        assertTrue(sut.isEmpty());
+    }
+
     @Disabled
     @Test
     public void testPerformance() {

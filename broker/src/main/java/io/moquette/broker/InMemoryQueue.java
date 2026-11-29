@@ -42,8 +42,12 @@ public class InMemoryQueue extends AbstractSessionMessageQueue<SessionRegistry.E
     @Override
     public SessionRegistry.EnqueuedMessage dequeue() {
         checkDequeuePreconditions();
-        remainingSlots.incrementAndGet();
-        return queue.poll();
+        final SessionRegistry.EnqueuedMessage message = queue.poll();
+        if (message != null) {
+            // give back the slot only when an element is actually removed, else the capacity grows
+            remainingSlots.incrementAndGet();
+        }
+        return message;
     }
 
     @Override
