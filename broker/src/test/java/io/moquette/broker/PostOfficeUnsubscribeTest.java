@@ -47,6 +47,9 @@ import static java.util.Collections.*;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class PostOfficeUnsubscribeTest {
 
@@ -225,7 +228,7 @@ public class PostOfficeUnsubscribeTest {
     }
 
     @Test
-    public void avoidMultipleNotificationsAfterMultipleReconnection_cleanSessionFalseQoS1() throws ExecutionException, InterruptedException {
+    public void resendTheNotAcknowledgedMessageAfterMultipleReconnection_cleanSessionFalseQoS1() throws ExecutionException, InterruptedException {
         final MqttConnectMessage notCleanConnect = ConnectionTestUtils.buildConnectNotClean(FAKE_CLIENT_ID);
         ConnectionTestUtils.connect(connection, notCleanConnect);
         subscribe(connection, NEWS_TOPIC, AT_LEAST_ONCE);
@@ -241,7 +244,7 @@ public class PostOfficeUnsubscribeTest {
         anotherConnection2.processConnect(notCleanConnect).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(anotherChannel2);
 
-        ConnectionTestUtils.verifyPublishIsReceived(anotherChannel2, MqttQoS.AT_LEAST_ONCE, firstPayload);
+        final MqttPublishMessage firstDelivery = readQos1Publish(anotherChannel2, firstPayload);
 
         anotherConnection2.processDisconnect(null);
 
@@ -253,7 +256,37 @@ public class PostOfficeUnsubscribeTest {
         anotherConnection3.processConnect(notCleanConnect).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(anotherChannel3);
 
-        ConnectionTestUtils.verifyPublishIsReceived(anotherChannel3, MqttQoS.AT_LEAST_ONCE, secondPayload);
+        // MQTT-4.4.0-1 the first message, never acknowledged, is resent on reconnection before the queued one
+        final MqttPublishMessage resent = readQos1Publish(anotherChannel3, firstPayload);
+        verifyResent(firstDelivery, resent);
+        verifyNewPacketId(resent, readQos1Publish(anotherChannel3, secondPayload));
+    }
+
+    private static MqttPublishMessage readQos1Publish(EmbeddedChannel channel, String expectedPayload) {
+        final MqttPublishMessage publish = channel.flushOutbound().readOutbound();
+        assertNotNull(publish, "A PUB message must be received");
+        assertEquals(expectedPayload, DebugUtils.payload2Str(publish.payload()), "Unexpected payload");
+        assertEquals(AT_LEAST_ONCE, publish.fixedHeader().qosLevel(), "Expected QoS don't match");
+        // only its headers are checked from here on, they don't live in the released buffer
+        publish.release();
+        return publish;
+    }
+
+    /**
+     * MQTT-3.3.1-1 a resend has the DUP flag set, MQTT-4.4.0-1 (and 2.3.1) the packet identifier of the first delivery.
+     */
+    private static void verifyResent(MqttPublishMessage firstDelivery, MqttPublishMessage resent) {
+        assertTrue(resent.fixedHeader().isDup(), "A resent PUBLISH must have the DUP flag");
+        assertEquals(firstDelivery.variableHeader().packetId(), resent.variableHeader().packetId(),
+            "A resent PUBLISH must have the packet identifier of the first delivery");
+    }
+
+    /**
+     * Section 2.3.1: a new PUBLISH uses a packet identifier no message in flight holds.
+     */
+    private static void verifyNewPacketId(MqttPublishMessage inFlight, MqttPublishMessage next) {
+        assertNotEquals(inFlight.variableHeader().packetId(), next.variableHeader().packetId(),
+            "A new PUBLISH must not reuse the packet identifier of a message still in flight");
     }
 
     private void connectPublishDisconnectFromAnotherClient(String firstPayload, String topic) {
@@ -335,7 +368,7 @@ public class PostOfficeUnsubscribeTest {
 
         // publish from another channel
         publishQos1(publisher, NEWS_TOPIC, "Hello world MQTT!!-1", 99);
-        ConnectionTestUtils.verifyPublishIsReceived(channel, AT_LEAST_ONCE, "Hello world MQTT!!-1");
+        final MqttPublishMessage firstDelivery = readQos1Publish(channel, "Hello world MQTT!!-1");
         connection.processDisconnect(null).completableFuture().get();
 
         publishQos1(publisher, NEWS_TOPIC, "Hello world MQTT!!-2", 100);
@@ -343,8 +376,11 @@ public class PostOfficeUnsubscribeTest {
 
         createMQTTConnection(CONFIG);
         connect(this.connection, FAKE_CLIENT_ID);
-        ConnectionTestUtils.verifyPublishIsReceived(channel, AT_LEAST_ONCE, "Hello world MQTT!!-2");
-        ConnectionTestUtils.verifyPublishIsReceived(channel, AT_LEAST_ONCE, "Hello world MQTT!!-3");
+        // MQTT-4.4.0-1 the first message, never acknowledged, is resent on reconnection before the stored ones
+        final MqttPublishMessage resent = readQos1Publish(channel, "Hello world MQTT!!-1");
+        verifyResent(firstDelivery, resent);
+        verifyNewPacketId(resent, readQos1Publish(channel, "Hello world MQTT!!-2"));
+        verifyNewPacketId(resent, readQos1Publish(channel, "Hello world MQTT!!-3"));
     }
 
     private void publishQos1(MQTTConnection publisher, String topic, String payload, int messageID) {
