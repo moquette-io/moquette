@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] The MQTT5 CONNACK states the Session Expiry only when it differs from the requested one, not always 0xFFFFFFFF. (#1010)
    [fix] In ACL files avoid to parse last topic wildcards (`#`) as comment markers. (#998)
    [fix] Avoid to crash loop by NPE if receiving a PUBACK after DISCONNECT. (#996)
    [feature] Added MQTT5 enhanced authentication support with SCRAM-SHA-256, via a pluggable ExtendedAuthenticator SPI and a new `moquette-scramauthenticator` module that loads users from `config/users.yaml`. (#993)
