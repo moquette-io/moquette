@@ -19,6 +19,9 @@ import static io.moquette.broker.subscriptions.ShareName.EMPTY_SHARENAME;
 import io.netty.handler.codec.mqtt.MqttSubscriptionOption;
 
 import java.io.Serializable;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -35,6 +38,8 @@ public final class Subscription implements Serializable, Comparable<Subscription
     final ShareName shareName;
 
     private final Optional<SubscriptionIdentifier> subscriptionId;
+    // set on the copy selected to deliver for overlapping subscriptions; not part of the identity, not persisted
+    private final transient List<SubscriptionIdentifier> overlappingSubscriptionIds;
 
     public Subscription(String clientId, Topic topicFilter, MqttSubscriptionOption options) {
         this(clientId, topicFilter, options, EMPTY_SHARENAME, Optional.empty());
@@ -65,12 +70,20 @@ public final class Subscription implements Serializable, Comparable<Subscription
 
     public Subscription(String clientId, Topic topicFilterClient, Topic topicFilterRewritten, MqttSubscriptionOption options,
             ShareName shareName, Optional<SubscriptionIdentifier> subscriptionId) {
+        this(clientId, topicFilterClient, topicFilterRewritten, options, shareName, subscriptionId,
+            Collections.emptyList());
+    }
+
+    private Subscription(String clientId, Topic topicFilterClient, Topic topicFilterRewritten,
+            MqttSubscriptionOption options, ShareName shareName, Optional<SubscriptionIdentifier> subscriptionId,
+            List<SubscriptionIdentifier> overlappingSubscriptionIds) {
         this.clientId = clientId;
         this.topicFilterClient = topicFilterClient;
         this.topicFilterRewritten = topicFilterRewritten;
         this.shareName = shareName;
         this.subscriptionId = subscriptionId;
         this.option = options;
+        this.overlappingSubscriptionIds = overlappingSubscriptionIds;
     }
 
     public String getClientId() {
@@ -117,6 +130,38 @@ public final class Subscription implements Serializable, Comparable<Subscription
 
     public SubscriptionIdentifier getSubscriptionIdentifier() {
         return subscriptionId.get();
+    }
+
+    /**
+     * The subscription identifiers a message delivered through this subscription has to carry: the ones of all
+     * the overlapping subscriptions when this was selected to deliver a single copy for them, else its own, if any.
+     */
+    public Collection<SubscriptionIdentifier> getSubscriptionIdentifiers() {
+        if (overlappingSubscriptionIds != null && !overlappingSubscriptionIds.isEmpty()) {
+            return overlappingSubscriptionIds;
+        }
+        return subscriptionId.map(Collections::singletonList).orElse(Collections.emptyList());
+    }
+
+    /**
+     * @return true when the given identifiers are exactly this subscription's own, so there is nothing to add.
+     */
+    boolean hasOnlySubscriptionIdentifiers(Collection<SubscriptionIdentifier> identifiers) {
+        if (!subscriptionId.isPresent()) {
+            return identifiers.isEmpty();
+        }
+        return identifiers.size() == 1 && identifiers.contains(subscriptionId.get());
+    }
+
+    /**
+     * @param overlappingSubscriptionIds the identifiers of all the client's subscriptions matching the topic,
+     *                                   which the single copy of the message carries [MQTT-3.3.4-4].
+     * @return a copy of this subscription that carries them.
+     */
+    Subscription withOverlappingSubscriptionIdentifiers(
+            List<SubscriptionIdentifier> overlappingSubscriptionIds) {
+        return new Subscription(clientId, topicFilterClient, topicFilterRewritten, option, shareName, subscriptionId,
+            Collections.unmodifiableList(overlappingSubscriptionIds));
     }
 
     @Override

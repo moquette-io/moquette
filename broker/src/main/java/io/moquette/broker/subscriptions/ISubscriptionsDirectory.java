@@ -17,6 +17,7 @@ package io.moquette.broker.subscriptions;
 
 import io.moquette.broker.ISubscriptionsRepository;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -29,6 +30,25 @@ public interface ISubscriptionsDirectory {
     List<Subscription> matchWithoutQosSharpening(Topic topic);
 
     List<Subscription> matchQosSharpening(Topic topic);
+
+    /**
+     * As {@link #matchQosSharpening(Topic)}, leaving out the publisher's own No Local subscriptions
+     * [MQTT-3.8.3-3]. This default keeps the old behaviour of filtering after the selection of one subscription
+     * per client; implementations should override it to filter before.
+     *
+     * @param topic the topic name the message is published on.
+     * @param publisherClientId the client id of the publisher.
+     * @return the subscriptions the message is delivered to, one for each client, shared ones apart.
+     */
+    default List<Subscription> matchQosSharpening(Topic topic, String publisherClientId) {
+        final List<Subscription> matching = new ArrayList<>();
+        for (Subscription subscription : matchQosSharpening(topic)) {
+            if (!(subscription.getOption().isNoLocal() && publisherClientId.equals(subscription.getClientId()))) {
+                matching.add(subscription);
+            }
+        }
+        return matching;
+    }
 
     boolean add(Subscription subscription);
 

@@ -864,7 +864,7 @@ class PostOffice {
         final boolean retainPublish = msg.fixedHeader().isRetain();
         final Topic topic = new Topic(msg.variableHeader().topicName());
         final MqttQoS publishingQos = msg.fixedHeader().qosLevel();
-        List<Subscription> topicMatchingSubscriptions = subscriptions.matchQosSharpening(topic);
+        List<Subscription> topicMatchingSubscriptions = subscriptions.matchQosSharpening(topic, publisherClientId);
         if (topicMatchingSubscriptions.isEmpty()) {
             // no matching subscriptions, clean exit
             LOG.trace("No matching subscriptions for topic: {}", topic);
@@ -876,15 +876,8 @@ class PostOffice {
         //TODO this can be moved to use Streams API
         for (final Subscription sub : topicMatchingSubscriptions) {
             if (filterTargetClients == NO_FILTER || filterTargetClients.contains(sub.getClientId())) {
-                if (sub.getOption().isNoLocal()) {
-                    if (publisherClientId.equals(sub.getClientId())) {
-                        // if noLocal do not publish to the publisher
-                        continue;
-                    }
-                    collector.add(sub);
-                } else {
-                    collector.add(sub);
-                }
+                // the publisher's own No Local subscriptions are already left out by the match
+                collector.add(sub);
             }
         }
 
@@ -985,17 +978,16 @@ class PostOffice {
                 properties.add(property);
             }
         }
-        if (sub.hasSubscriptionIdentifier()) {
-            MqttProperties.IntegerProperty subscriptionId = createSubscriptionIdProperty(sub);
-            properties.add(subscriptionId);
+        for (SubscriptionIdentifier subscriptionId : sub.getSubscriptionIdentifiers()) {
+            properties.add(createSubscriptionIdProperty(subscriptionId));
         }
 
         return properties.toArray(new MqttProperties.MqttProperty[0]);
     }
 
-    private MqttProperties.IntegerProperty createSubscriptionIdProperty(Subscription sub) {
-        int subscriptionId = sub.getSubscriptionIdentifier().value();
-        return new MqttProperties.IntegerProperty(MqttPropertyType.SUBSCRIPTION_IDENTIFIER.value(), subscriptionId);
+    private MqttProperties.IntegerProperty createSubscriptionIdProperty(SubscriptionIdentifier subscriptionId) {
+        return new MqttProperties.IntegerProperty(MqttPropertyType.SUBSCRIPTION_IDENTIFIER.value(),
+            subscriptionId.value());
     }
 
     /**

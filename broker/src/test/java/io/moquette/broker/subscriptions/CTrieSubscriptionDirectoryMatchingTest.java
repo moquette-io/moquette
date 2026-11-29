@@ -279,6 +279,104 @@ public class CTrieSubscriptionDirectoryMatchingTest extends CTrieSubscriptionDir
         verifySubscriptionIdentifierIsPresent(reloadedSubscriptions, new SubscriptionIdentifier(123));
     }
 
+    @Test
+    public void givenOverlappingSubscriptionsWithIdentifiersWhenMatchedThenTheSelectedCarriesAllTheIdentifiers() {
+        sut.add(new Subscription("client", asTopic("client/+/b"), asOption(MqttQoS.AT_MOST_ONCE), new SubscriptionIdentifier(1)));
+        sut.add(new Subscription("client", asTopic("client/#"), asOption(MqttQoS.AT_LEAST_ONCE), new SubscriptionIdentifier(2)));
+        sut.add(new Subscription("client", asTopic("client/test/b"), asOption(MqttQoS.AT_MOST_ONCE)));
+
+        final List<Subscription> matchingSubscriptions = sut.matchQosSharpening(asTopic("client/test/b"));
+
+        // MQTT-3.3.4-4 one copy, with the identifiers of all the matching subscriptions
+        assertEquals(1, matchingSubscriptions.size());
+        assertThat(matchingSubscriptions.get(0).getSubscriptionIdentifiers())
+            .containsExactlyInAnyOrder(new SubscriptionIdentifier(1), new SubscriptionIdentifier(2));
+    }
+
+    @Test
+    public void givenOverlappingSubscriptionsWithTheSameIdentifierWhenMatchedThenTheIdentifierIsCarriedForEach() {
+        sut.add(new Subscription("client", asTopic("client/+/b"), asOption(MqttQoS.AT_MOST_ONCE), new SubscriptionIdentifier(5)));
+        sut.add(new Subscription("client", asTopic("client/#"), asOption(MqttQoS.AT_LEAST_ONCE), new SubscriptionIdentifier(5)));
+
+        final List<Subscription> matchingSubscriptions = sut.matchQosSharpening(asTopic("client/test/b"));
+
+        // MQTT-3.3.4-4 the identifiers of all the matching subscriptions: one for each, even when they are equal
+        assertEquals(1, matchingSubscriptions.size());
+        assertThat(matchingSubscriptions.get(0).getSubscriptionIdentifiers())
+            .containsExactly(new SubscriptionIdentifier(5), new SubscriptionIdentifier(5));
+    }
+
+    @Test
+    public void givenSelectedSubscriptionWithoutIdentifierWhenAnOverlappingOneHasItThenTheSelectedCarriesIt() {
+        // the subscription with the higher QoS is selected, and it has no identifier
+        sut.add(new Subscription("client", asTopic("client/#"), asOption(MqttQoS.AT_LEAST_ONCE)));
+        sut.add(new Subscription("client", asTopic("client/test/b"), asOption(MqttQoS.AT_MOST_ONCE), new SubscriptionIdentifier(7)));
+
+        final List<Subscription> matchingSubscriptions = sut.matchQosSharpening(asTopic("client/test/b"));
+
+        assertEquals(1, matchingSubscriptions.size());
+        assertEquals(MqttQoS.AT_LEAST_ONCE, matchingSubscriptions.get(0).getOption().qos());
+        assertThat(matchingSubscriptions.get(0).getSubscriptionIdentifiers())
+            .containsExactly(new SubscriptionIdentifier(7));
+    }
+
+    @Test
+    public void givenOverlappingNoLocalSubscriptionWhenThePublisherMatchesThenItsIdentifierIsNotCarried() {
+        sut.add(new Subscription("client", asTopic("a/#"), asOption(MqttQoS.AT_LEAST_ONCE), new SubscriptionIdentifier(1)));
+        sut.add(new Subscription("client", asTopic("a/b"), noLocal(MqttQoS.AT_MOST_ONCE), new SubscriptionIdentifier(2)));
+
+        final List<Subscription> ownMessage = sut.matchQosSharpening(asTopic("a/b"), "client");
+
+        // MQTT-3.8.3-3 the No Local subscription doesn't match the client's own message
+        assertEquals(1, ownMessage.size());
+        assertThat(ownMessage.get(0).getSubscriptionIdentifiers()).containsExactly(new SubscriptionIdentifier(1));
+
+        final List<Subscription> othersMessage = sut.matchQosSharpening(asTopic("a/b"), "another");
+        assertEquals(1, othersMessage.size());
+        assertThat(othersMessage.get(0).getSubscriptionIdentifiers())
+            .containsExactlyInAnyOrder(new SubscriptionIdentifier(1), new SubscriptionIdentifier(2));
+    }
+
+    @Test
+    public void givenNoLocalSubscriptionWithHigherQoSWhenThePublisherMatchesThenTheOverlappingOneIsSelected() {
+        sut.add(new Subscription("client", asTopic("a/#"), asOption(MqttQoS.AT_MOST_ONCE), new SubscriptionIdentifier(1)));
+        sut.add(new Subscription("client", asTopic("a/b"), noLocal(MqttQoS.AT_LEAST_ONCE), new SubscriptionIdentifier(2)));
+
+        final List<Subscription> ownMessage = sut.matchQosSharpening(asTopic("a/b"), "client");
+
+        // the subscription without No Local still delivers the client's own message
+        assertEquals(1, ownMessage.size());
+        assertFalse(ownMessage.get(0).getOption().isNoLocal());
+        assertEquals(MqttQoS.AT_MOST_ONCE, ownMessage.get(0).getOption().qos());
+        assertThat(ownMessage.get(0).getSubscriptionIdentifiers()).containsExactly(new SubscriptionIdentifier(1));
+    }
+
+    @Test
+    public void givenSharedAndNonSharedOverlappingSubscriptionsWhenMatchedThenEachCopyCarriesOnlyItsOwnIdentifiers() {
+        sut.add(new Subscription("client", asTopic("client/+/b"), asOption(MqttQoS.AT_MOST_ONCE), new SubscriptionIdentifier(1)));
+        sut.add(new Subscription("client", asTopic("client/#"), asOption(MqttQoS.AT_MOST_ONCE), new SubscriptionIdentifier(2)));
+        sut.addShared(new Subscription("client", asTopic("client/test/b"), asOption(MqttQoS.AT_MOST_ONCE),
+            new ShareName("share_temp"), new SubscriptionIdentifier(3)));
+
+        final List<Subscription> matchingSubscriptions = sut.matchQosSharpening(asTopic("client/test/b"));
+
+        // MQTT-3.3.4-5 the shared subscription has its own copy, which carries only its identifier
+        assertEquals(2, matchingSubscriptions.size());
+        for (Subscription matching : matchingSubscriptions) {
+            if (matching.hasShareName()) {
+                assertThat(matching.getSubscriptionIdentifiers()).containsExactly(new SubscriptionIdentifier(3));
+            } else {
+                assertThat(matching.getSubscriptionIdentifiers())
+                    .containsExactlyInAnyOrder(new SubscriptionIdentifier(1), new SubscriptionIdentifier(2));
+            }
+        }
+    }
+
+    private static MqttSubscriptionOption noLocal(MqttQoS qos) {
+        return new MqttSubscriptionOption(qos, true, false,
+            MqttSubscriptionOption.RetainedHandlingPolicy.SEND_AT_SUBSCRIBE);
+    }
+
     private static void verifySubscriptionIdentifierIsPresent(List<Subscription> matchingSubscriptions, SubscriptionIdentifier subscriptionIdentifier) {
         assertAll("subscription contains the subscription identifier",
             () -> assertEquals(1, matchingSubscriptions.size()),

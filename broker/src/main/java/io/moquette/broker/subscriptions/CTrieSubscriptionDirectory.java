@@ -92,9 +92,25 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
         return selectSubscriptionsWithHigherQoSForEachSession(subscriptions);
     }
 
+    @Override
+    public List<Subscription> matchQosSharpening(Topic topicName, String publisherClientId) {
+        final List<Subscription> subscriptions = new ArrayList<>();
+        for (Subscription sub : matchWithoutQosSharpening(topicName)) {
+            // the publisher's own No Local subscription is left out before the selection [MQTT-3.8.3-3], so it
+            // neither suppresses another subscription's copy nor adds its identifier
+            if (!(sub.getOption().isNoLocal() && sub.getClientId().equals(publisherClientId))) {
+                subscriptions.add(sub);
+            }
+        }
+        return selectSubscriptionsWithHigherQoSForEachSession(subscriptions);
+    }
+
     private static List<Subscription> selectSubscriptionsWithHigherQoSForEachSession(List<Subscription> subscriptions) {
         // for each session select the subscription with higher QoS
         Map<String, Subscription> subsGroupedByClient = new HashMap<>();
+        // MQTT-3.3.4-4 the single copy for overlapping subscriptions carries one identifier per subscription;
+        // a shared subscription's copy carries only its own (MQTT-3.3.4-5)
+        Map<String, List<SubscriptionIdentifier>> overlappingIdsByClient = new HashMap<>();
         for (Subscription sub : subscriptions) {
             // If same client is subscribed to two different shared subscription that overlaps
             // then it has to return both subscriptions, because the share name made them independent.
@@ -104,8 +120,23 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
             if (existingSub == null || existingSub.qosLessThan(sub)) {
                 subsGroupedByClient.put(key, sub);
             }
+            if (!sub.hasShareName() && sub.hasSubscriptionIdentifier()) {
+                overlappingIdsByClient.computeIfAbsent(key, k -> new ArrayList<>())
+                    .add(sub.getSubscriptionIdentifier());
+            }
         }
-        return new ArrayList<>(subsGroupedByClient.values());
+        final List<Subscription> selected = new ArrayList<>(subsGroupedByClient.size());
+        for (Map.Entry<String, Subscription> entry : subsGroupedByClient.entrySet()) {
+            final Subscription sub = entry.getValue();
+            final List<SubscriptionIdentifier> overlappingIds = overlappingIdsByClient.get(entry.getKey());
+            // also when the selected subscription has no identifier but another matching one has it
+            if (overlappingIds != null && !sub.hasOnlySubscriptionIdentifiers(overlappingIds)) {
+                selected.add(sub.withOverlappingSubscriptionIdentifiers(overlappingIds));
+            } else {
+                selected.add(sub);
+            }
+        }
+        return selected;
     }
 
     @Override
