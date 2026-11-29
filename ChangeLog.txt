@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] A session resumed while its previous CONNACK is still being written stays with the new connection. (#1018)
    [fix] A failed CONNACK write closes the session as a lost connection instead of leaving it CONNECTING. (#1017)
    [fix] In ACL files avoid to parse last topic wildcards (`#`) as comment markers. (#998)
    [fix] Avoid to crash loop by NPE if receiving a PUBACK after DISCONNECT. (#996)

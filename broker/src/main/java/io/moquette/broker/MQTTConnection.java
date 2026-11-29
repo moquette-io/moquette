@@ -593,12 +593,22 @@ final class MQTTConnection {
             public void operationComplete(ChannelFuture future) throws Exception {
                 if (future.isSuccess()) {
                     LOG.trace("CONNACK sent, channel: {}", channel);
-                    if (!result.session.completeConnection()) {
+                    final boolean completed = result.session.completeConnection();
+                    // checked after the state change: a resuming connection unbinds this one before it moves the
+                    // session to CONNECTING
+                    if (!result.session.isBoundTo(MQTTConnection.this)) {
+                        // no longer bound to this connection: taken over or dropped meanwhile; only close this channel
+                        LOG.debug("CONNACK sent to client {} whose session was taken over or dropped meanwhile",
+                            clientIdUsed);
+                        channel.close();
+                    } else if (!completed && !result.session.connected()) {
                         // send DISCONNECT and close the channel
                         final MqttMessage disconnectMsg = MqttMessageBuilders.disconnect().build();
                         channel.writeAndFlush(disconnectMsg).addListener(CLOSE);
                         LOG.warn("CONNACK is sent but the session created can't transition in CONNECTED state");
                     } else {
+                        // completed here, or already CONNECTED by the late CONNACK of the connection this one
+                        // took over
                         connected = true;
                         // OK continue with sending queued messages and normal flow
 
@@ -622,8 +632,8 @@ final class MQTTConnection {
                         LOG.trace("dispatch connection: {}", msg);
                     }
                 } else {
-                    // the session, still CONNECTING, is closed by the connection lost that follows, on the session
-                    // loop (processConnectionLost)
+                    // while still bound to this connection, the connection lost that follows closes the
+                    // CONNECTING session, on the session loop (processConnectionLost)
                     LOG.error("CONNACK send failed, close the connection", future.cause());
                     channel.close();
                 }
