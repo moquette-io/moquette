@@ -214,6 +214,11 @@ class PostOffice {
     private final Clock clock;
     private final ScheduledExpirationService<ISessionsRepository.Will> willExpirationService;
     private final ScheduledExpirationService<ExpirableTopic> retainedMessagesExpirationService;
+    // one lock over the retained store and its expiry tracking: a retain or clean on one session loop must not
+    // interleave with another on the same topic, nor with the expiration of the message it replaces
+    private final Object retainedLock = new Object();
+    // the expiry each topic's retained message is tracked with, guarded by retainedLock
+    private final Map<String, ExpirableTopic> retainedExpiries = new HashMap<>();
     private final MqttQoS maxServerGrantedQos;
     private final MetricsProvider metricsProvider;
 
@@ -279,7 +284,15 @@ class PostOffice {
     }
 
     private void cleanRetainedExpired(ExpirableTopic expirable) {
-        retainedRepository.cleanRetained(expirable.topic);
+        synchronized (retainedLock) {
+            final String topicName = expirable.topic.toString();
+            if (retainedExpiries.get(topicName) != expirable) {
+                // replaced after its expiry was taken from the queue: the new message stays
+                return;
+            }
+            retainedExpiries.remove(topicName);
+            retainedRepository.cleanRetained(expirable.topic);
+        }
     }
 
     private void recreateRetainedExpires(IRetainedRepository retainedRepository) {
@@ -288,7 +301,10 @@ class PostOffice {
 
     private void trackRetainedForExpiry(RetainedMessage m) {
         ExpirableTopic expirable = new ExpirableTopic(m.getTopic(), m.getExpiryTime());
-        retainedMessagesExpirationService.track(m.getTopic().toString(), expirable);
+        synchronized (retainedLock) {
+            retainedExpiries.put(m.getTopic().toString(), expirable);
+            retainedMessagesExpirationService.track(m.getTopic().toString(), expirable);
+        }
     }
 
     private void recreateWillExpires(ISessionsRepository sessionRepository) {
@@ -341,6 +357,63 @@ class PostOffice {
             return;
         }
         publish2Subscribers(will.clientId, messageExpiryInstant, willPublishMessage);
+        if (will.retained) {
+            // a will with Will Retain set is published as a retained message (MQTT3 MQTT-3.1.2-17,
+            // MQTT5 MQTT-3.1.2-15)
+            final Topic willTopic = Topic.asTopic(will.topic);
+            if (!willTopic.isValid() || willTopic.hasWildcard()) {
+                // not a topic name a PUBLISH could carry (MQTT-4.7.3-1, MQTT-3.3.2-2): nothing to retain on it
+                LOG.warn("Will of client {} not retained, its topic isn't a valid topic name", will.clientId);
+            } else {
+                retainWill(willTopic, willPublishMessage, messageExpiryInstant);
+            }
+        }
+    }
+
+    /**
+     * Stores a retained will as manageRetain stores a client's retained PUBLISH: an empty payload cleans the
+     * topic's retained message, else the will replaces it, expiring with the will's message expiry, if any. Unlike
+     * a client's QoS0 PUBLISH, a QoS0 will is stored too (MQTT5 MQTT-3.3.1-5).
+     */
+    private void retainWill(Topic topic, MqttPublishMessage willMessage, Instant messageExpiry) {
+        if (!willMessage.payload().isReadable()) {
+            cleanRetained(topic);
+            return;
+        }
+        storeRetained(topic, willMessage, messageExpiry);
+    }
+
+    /**
+     * Replaces the message retained on the topic, and its expiry: the expiry of the message replaced must not
+     * remove the new one.
+     */
+    private void storeRetained(Topic topic, MqttPublishMessage msg, Instant expiryTime) {
+        final String topicName = topic.toString();
+        synchronized (retainedLock) {
+            retainedMessagesExpirationService.untrack(topicName);
+            retainedExpiries.remove(topicName);
+            if (expiryTime.equals(Instant.MAX)) {
+                retainedRepository.retain(topic, msg);
+            } else {
+                retainedRepository.retain(topic, msg, expiryTime);
+                // track the topic to be wiped
+                final ExpirableTopic expirable = new ExpirableTopic(topic, expiryTime);
+                retainedExpiries.put(topicName, expirable);
+                retainedMessagesExpirationService.track(topicName, expirable);
+            }
+        }
+    }
+
+    /**
+     * Removes the message retained on the topic, and its expiry.
+     */
+    private void cleanRetained(Topic topic) {
+        final String topicName = topic.toString();
+        synchronized (retainedLock) {
+            retainedMessagesExpirationService.untrack(topicName);
+            retainedExpiries.remove(topicName);
+            retainedRepository.cleanRetained(topic);
+        }
     }
 
     private static MqttProperties copyWillUserProperties(Map<String, String> willUserProperties) {
@@ -663,7 +736,7 @@ class PostOffice {
         return publishResult.completableFuture().thenRun(() -> {
             if (msg.fixedHeader().isRetain()) {
                 // QoS == 0 && retain => clean old retained
-                retainedRepository.cleanRetained(topic);
+                cleanRetained(topic);
             }
 
             interceptor.notifyTopicPublished(msg, clientID, username);
@@ -755,9 +828,7 @@ class PostOffice {
     private void manageRetain(Topic topic, MqttPublishMessage msg) {
         if (isRetained(msg)) {
             if (!msg.payload().isReadable()) {
-                retainedRepository.cleanRetained(topic);
-                // clean also the tracker
-                retainedMessagesExpirationService.untrack(topic.toString());
+                cleanRetained(topic);
             } else {
                 // before wasn't stored
                 MqttProperties publishProperties = msg.variableHeader().properties();
@@ -765,11 +836,9 @@ class PostOffice {
                     Duration messageExpiry = Duration.ofSeconds(getIntProperty(publishProperties,
                         MqttPropertyType.PUBLICATION_EXPIRY_INTERVAL));
                     Instant expiryTime = Instant.now().plus(messageExpiry);
-                    retainedRepository.retain(topic, msg, expiryTime);
-                    // track the topic to be wiped
-                    retainedMessagesExpirationService.track(topic.toString(), new ExpirableTopic(topic, expiryTime));
+                    storeRetained(topic, msg, expiryTime);
                 } else {
-                    retainedRepository.retain(topic, msg);
+                    storeRetained(topic, msg, Instant.MAX);
                 }
             }
         }
@@ -1082,10 +1151,10 @@ class PostOffice {
         }
         if (qos == AT_MOST_ONCE || payload.readableBytes() == 0) {
             // QoS == 0 && retain => clean old retained
-            retainedRepository.cleanRetained(topic);
+            cleanRetained(topic);
             return publishResult;
         }
-        retainedRepository.retain(topic, msg);
+        storeRetained(topic, msg, Instant.MAX);
         return publishResult;
     }
 
