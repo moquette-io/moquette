@@ -87,7 +87,8 @@ class Session {
     private final SessionMessageQueue<SessionRegistry.EnqueuedMessage> sessionQueue;
     private final Authorizator authorizator;
     private final AtomicReference<SessionStatus> status = new AtomicReference<>(SessionStatus.DISCONNECTED);
-    private MQTTConnection mqttConnection;
+    // read by the CONNACK listener on the Netty thread, while the session loop rebinds it
+    private volatile MQTTConnection mqttConnection;
     private final Map<String, Subscription> subscriptions = new HashMap<>();
     // Insertion order is important, to resent the packetIds in the order they were received
     private final Map<Integer, SessionRegistry.EnqueuedMessage> inflightWindow = new LinkedHashMap<>();
