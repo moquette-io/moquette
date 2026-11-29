@@ -302,6 +302,16 @@ public class Client {
         m_channel.writeAndFlush(msg).addListener(FIRE_EXCEPTION_ON_FAILURE);
     }
 
+    /**
+     * Sends the messages with one flush, so the broker normally reads them in one go.
+     */
+    public void sendMessagesTogether(MqttMessage... msgs) {
+        for (MqttMessage msg : msgs) {
+            m_channel.write(msg).addListener(FIRE_EXCEPTION_ON_FAILURE);
+        }
+        m_channel.flush();
+    }
+
     public MqttMessage lastReceivedMessage() {
         return this.receivedMsg.get();
     }

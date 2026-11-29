@@ -83,6 +83,13 @@ final class MQTTConnection {
     private volatile boolean connected;
     private final AtomicInteger lastPacketId = new AtomicInteger(0);
     private Session bindedSession;
+    // set when the broker closes the connection; packets already read or queued afterwards are dropped. Written
+    // and read on the Netty thread and on the session loop
+    private volatile boolean closing = false;
+    // set when the client sends DISCONNECT: what it sends afterwards [MQTT-3.14.4-1] is dropped, as a faulty packet
+    // would otherwise close the connection as a protocol error and publish the will a DISCONNECT 0x00 discarded.
+    // Netty thread only
+    private boolean disconnectReceived = false;
     private int protocolVersion;
     private Quota receivedQuota;
     private Quota sendQuota;
@@ -130,6 +137,14 @@ final class MQTTConnection {
     void handleMessage(MqttMessage msg) {
         MqttMessageType messageType = msg.fixedHeader().messageType();
         LOG.debug("Received MQTT message, type: {}", messageType);
+        if (closing) {
+            LOG.debug("Ignoring {} received after the broker closed the connection", messageType);
+            return;
+        }
+        if (disconnectReceived) {
+            LOG.debug("Ignoring {} received after the client's DISCONNECT", messageType);
+            return;
+        }
         switch (messageType) {
             case CONNECT:
                 processConnect((MqttConnectMessage) msg);
@@ -153,6 +168,7 @@ final class MQTTConnection {
                 processPubRel(msg);
                 break;
             case DISCONNECT:
+                disconnectReceived = true;
                 processDisconnect(msg);
                 break;
             case PUBACK:
@@ -830,7 +846,16 @@ final class MQTTConnection {
     }
 
     void dropConnection() {
+        closing = true;
         channel.close().addListener(FIRE_EXCEPTION_ON_FAILURE);
+    }
+
+    /**
+     * @return true when the packets of the client are processed: the connection is the one of the session, and
+     * the broker isn't closing it.
+     */
+    private boolean processesClientPackets() {
+        return isBoundToSession() && !closing;
     }
 
     void processAuth(MqttMessage msg) {
@@ -884,8 +909,8 @@ final class MQTTConnection {
 
         return this.postOffice.routeCommand(clientID, "DISCONN", () -> {
             checkMatchSessionLoop(clientID);
-            if (!isBoundToSession()) {
-                LOG.debug("NOT processing disconnect {}, not bound.", clientID);
+            if (!processesClientPackets()) {
+                LOG.debug("NOT processing disconnect {}, not bound or closed by the broker.", clientID);
                 return null;
             }
             if (isProtocolVersion5()) {
@@ -930,7 +955,7 @@ final class MQTTConnection {
         final String username = NettyUtils.userName(channel);
         return postOffice.routeCommand(clientID, "SUB", () -> {
             checkMatchSessionLoop(clientID);
-            if (isBoundToSession())
+            if (processesClientPackets())
                 postOffice.subscribeClientToTopics(msg, clientID, username, this);
             return null;
         });
@@ -964,7 +989,7 @@ final class MQTTConnection {
 
         postOffice.routeCommand(clientID, "UNSUB", () -> {
             checkMatchSessionLoop(clientID);
-            if (!isBoundToSession())
+            if (!processesClientPackets())
                 return null;
             LOG.trace("Processing UNSUBSCRIBE message. topics: {}", topics);
             postOffice.unsubscribe(topics, this, messageId);
@@ -1009,7 +1034,6 @@ final class MQTTConnection {
                     topic = new Topic(translatedTopicName);
                 } catch (ErrorCodeException e) {
                     brokerDisconnect(e.getErrorCode());
-                    disconnectSession();
                     dropConnection();
                     return PostOffice.RouteResult.failed(clientId);
                 }
@@ -1043,7 +1067,8 @@ final class MQTTConnection {
             case AT_MOST_ONCE:
                 return postOffice.routeCommand(clientId, "PUB QoS0", () -> {
                     checkMatchSessionLoop(clientId);
-                    if (!isBoundToSession()) {
+                    if (!processesClientPackets()) {
+                        Utils.release(finalMsg, PostOffice.BT_PUB_IN + " - QoS0 not processed");
                         return null;
                     }
                     postOffice.receivedPublishQos0(this, username, clientId, finalMsg, expiry);
@@ -1054,15 +1079,16 @@ final class MQTTConnection {
                     LOG.warn("Client {} exceeded the quota {} processing QoS1, disconnecting it", clientId, receivedQuota);
                     Utils.release(msg, PostOffice.BT_PUB_IN + " - QoS1 exceeded quota");
                     brokerDisconnect(MqttReasonCodes.Disconnect.RECEIVE_MAXIMUM_EXCEEDED);
-                    disconnectSession();
                     dropConnection();
                     return null;
                 }
 
                 return postOffice.routeCommand(clientId, "PUB QoS1", () -> {
                     checkMatchSessionLoop(clientId);
-                    if (!isBoundToSession())
+                    if (!processesClientPackets()) {
+                        Utils.release(finalMsg, PostOffice.BT_PUB_IN + " - QoS1 not processed");
                         return null;
+                    }
                     receivedQuota.consumeSlot();
                     postOffice.receivedPublishQos1(this, username, messageID, finalMsg, expiry)
                         .completableFuture().thenRun(() -> {
@@ -1075,13 +1101,16 @@ final class MQTTConnection {
                     LOG.warn("Client {} exceeded the quota {} processing QoS2, disconnecting it", clientId, receivedQuota);
                     Utils.release(finalMsg, PostOffice.BT_PUB_IN + " - phase 1 QoS2 exceeded quota");
                     brokerDisconnect(MqttReasonCodes.Disconnect.RECEIVE_MAXIMUM_EXCEEDED);
-                    disconnectSession();
                     dropConnection();
                     return null;
                 }
 
                 final PostOffice.RouteResult firstStepResult = postOffice.routeCommand(clientId, "PUB QoS2", () -> {
                     checkMatchSessionLoop(clientId);
+                    if (closing) {
+                        // released by the second step, which doesn't publish it
+                        return null;
+                    }
                     if (!isBoundToSession())
                         return null;
                     bindedSession.receivedPublishQos2(messageID, finalMsg);
@@ -1093,9 +1122,13 @@ final class MQTTConnection {
                     LOG.trace("Failed to enqueue PUB QoS2 to session loop for {}", clientId);
                     return firstStepResult;
                 }
-                firstStepResult.completableFuture().thenRun(() ->
-                    postOffice.receivedPublishQos2(this, finalMsg, username, expiry).completableFuture()
-                );
+                firstStepResult.completableFuture().thenRun(() -> {
+                    if (closing) {
+                        Utils.release(finalMsg, PostOffice.BT_PUB_IN + " - QoS2 not processed");
+                        return;
+                    }
+                    postOffice.receivedPublishQos2(this, finalMsg, username, expiry).completableFuture();
+                });
                 return firstStepResult;
             }
             default:
@@ -1365,8 +1398,14 @@ final class MQTTConnection {
             .addListener(ChannelFutureListener.CLOSE);
     }
 
+    /**
+     * Sends the DISCONNECT and closes. The session is left to the connection lost that follows, which publishes
+     * its will (3.1.2.5 in MQTT5 and MQTT3: the client sent no DISCONNECT, in MQTT5 none with reason code 0x00)
+     * and ends the session or tracks it for expiration.
+     */
     void brokerDisconnect(MqttReasonCodes.Disconnect reasonCode) {
         this.connected = false;
+        this.closing = true;
         final MqttMessage disconnectMsg = MqttMessageBuilders.disconnect()
             .reasonCode(reasonCode.byteValue())
             .build();
@@ -1374,7 +1413,4 @@ final class MQTTConnection {
             .addListener(ChannelFutureListener.CLOSE);
     }
 
-    void disconnectSession() {
-        bindedSession.disconnect();
-    }
 }
