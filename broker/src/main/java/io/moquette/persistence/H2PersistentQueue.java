@@ -92,7 +92,7 @@ class H2PersistentQueue extends AbstractSessionMessageQueue<SessionRegistry.Enqu
     @Override
     public SessionRegistry.EnqueuedMessage dequeue() {
         checkDequeuePreconditions();
-        if (head.equals(tail)) {
+        if (head.get() == tail.get()) {
             return null;
         }
         final long nextTail = tail.getAndIncrement();
