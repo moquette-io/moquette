@@ -42,6 +42,7 @@ class Session {
     // By specification session expiry value of 0xEFFFFFFF (UINT_MAX) (seconds) means
     // session that doesn't expire, it's ~68 years.
     static final int INFINITE_EXPIRY = Integer.MAX_VALUE;
+    private static final int MAX_PACKET_ID = 65535;
     private final boolean resendInflightOnTimeout;
     private Collection<Integer> nonAckPacketIds;
     
@@ -333,16 +334,11 @@ class Session {
 
         if (canSkipQueue(localMqttConnectionRef)) {
             mqttConnection.sendQuota().consumeSlot();
-            int packetId = localMqttConnectionRef.nextPacketId();
+            int packetId = nextFreePacketId(localMqttConnectionRef);
 
             LOG.debug("Adding into inflight for session {} at QoS {}", getClientID(), publishRequest.getPublishingQos());
 
-            EnqueuedMessage old = inflightWindow.put(packetId, publishRequest);
-            // If there already was something, release it.
-            if (old != null) {
-                Utils.release(old, "target session - replace existing slot");
-                mqttConnection.sendQuota().releaseSlot();
-            }
+            inflightWindow.put(packetId, publishRequest);
             if (resendInflightOnTimeout) {
                 LOG.info("Adding into inflight resend");
                 inflightTimeouts.add(new InFlightPacket(packetId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
@@ -369,12 +365,14 @@ class Session {
         return localMqttConnectionRef != null &&
             sessionQueue.isEmpty() &&
             mqttConnection.sendQuota().hasFreeSlots() &&
+            hasFreePacketId() &&
             connected() &&
             localMqttConnectionRef.channel.isWritable();
     }
 
     private boolean inflightHasSlotsAndConnectionIsUp() {
         return mqttConnection.sendQuota().hasFreeSlots() &&
+            hasFreePacketId() &&
             connected() &&
             mqttConnection.channel.isWritable();
     }
@@ -413,14 +411,22 @@ class Session {
     }
 
     public void resendInflightNotAcked() {
+        resendInflightNotAcked(false);
+    }
+
+    private void resendInflightNotAcked(boolean onReconnect) {
         if (!resendingNonAcked) {
-            if (resendInflightOnTimeout) {
+            if (resendInflightOnTimeout && !onReconnect) {
                 // MQTT3 behavior, resend on timeout
                 Collection<InFlightPacket> expired = new ArrayList<>();
                 inflightTimeouts.drainTo(expired);
                 nonAckPacketIds = expired.stream().map(p -> p.packetId).collect(Collectors.toList());
             } else {
-                // MQTT5 behavior resend only not acked present in reopened session.
+                if (resendInflightOnTimeout) {
+                    // MQTT3 reconnection, all the not acked are resent and their timeouts are tracked again
+                    inflightTimeouts.clear();
+                }
+                // resend all the not acked present in the reopened session.
                 // need a copy else removing from the nonAckPacketIds would remove also from inflightWindow
                 nonAckPacketIds = new ArrayList<>(inflightWindow.keySet());
             }
@@ -536,14 +542,10 @@ class Session {
             }
 
             mqttConnection.sendQuota().consumeSlot();
-            int sendPacketId = mqttConnection.nextPacketId();
+            int sendPacketId = nextFreePacketId(mqttConnection);
 
             // Putting it in a map, but the retain is cancelled out by the below release.
-            EnqueuedMessage old = inflightWindow.put(sendPacketId, msg);
-            if (old != null) {
-                Utils.release(old, "target session - drain queue push to inflight");
-                mqttConnection.sendQuota().releaseSlot();
-            }
+            inflightWindow.put(sendPacketId, msg);
             if (resendInflightOnTimeout) {
                 LOG.info("Adding into inflight drain");
                 inflightTimeouts.add(new InFlightPacket(sendPacketId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
@@ -563,13 +565,38 @@ class Session {
         }
     }
 
+    /**
+     * Whether a packet identifier is free for a new PUBLISH; the send quota doesn't guarantee it (the default
+     * {@link io.moquette.BrokerConstants#RECEIVE_MAXIMUM} exceeds 65535). Without one the message stays queued.
+     */
+    private boolean hasFreePacketId() {
+        return inflightWindow.size() < MAX_PACKET_ID;
+    }
+
+    /**
+     * The connection's next packet identifier not held in flight (2.3.1): a connection counts from 1, while
+     * resent messages keep theirs. Called only when {@link #hasFreePacketId()}, so one round of the identifiers
+     * finds a free one; the exception guards that loop, it can't be reached.
+     */
+    private int nextFreePacketId(MQTTConnection connection) {
+        int packetId = connection.nextPacketId();
+        for (int tried = 1; inflightWindow.containsKey(packetId); tried++) {
+            if (tried >= MAX_PACKET_ID) {
+                throw new IllegalStateException("No free packet identifier, " + inflightWindow.size() + " in flight");
+            }
+            packetId = connection.nextPacketId();
+        }
+        return packetId;
+    }
+
     public void writabilityChanged() {
         drainQueueToConnection();
     }
 
     public void reconnectSession() {
         LOG.trace("Republishing all saved messages for session {}", this);
-        resendInflightNotAcked();
+        // MQTT-4.4.0-1 resend every not acknowledged PUBLISH and PUBREL, not only the timed out ones
+        resendInflightNotAcked(true);
 
         if (!resendingNonAcked) {
             // if resend of inflight is bigger than send quota, till it's finished
