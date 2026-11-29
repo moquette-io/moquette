@@ -43,6 +43,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Optional;
@@ -53,6 +54,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static io.moquette.BrokerConstants.DISABLED_TOPIC_ALIAS;
 import static io.moquette.BrokerConstants.NO_BUFFER_FLUSH;
@@ -81,6 +83,7 @@ public class MQTTConnectionPublishTest {
     private ScheduledExecutorService scheduler;
     private ByteBuf payload;
     private BlockingQueue<MqttPublishMessage> forwardedPublishes;
+    private SessionEventLoopGroup loopsGroup;
 
     @BeforeEach
     public void setUp() {
@@ -120,7 +123,7 @@ public class MQTTConnectionPublishTest {
         final MetricsProvider mp = new MetricsProviderNull();
         final PermitAllAuthorizatorPolicy authorizatorPolicy = new PermitAllAuthorizatorPolicy();
         final Authorizator permitAll = new Authorizator(authorizatorPolicy);
-        final SessionEventLoopGroup loopsGroup = new SessionEventLoopGroup(ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, 1024, mp);
+        loopsGroup = new SessionEventLoopGroup(ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, 1024, mp);
         ISessionsRepository fakeSessionRepo = memorySessionsRepository();
         sessionRegistry = new SessionRegistry(subscriptions, fakeSessionRepo, queueRepository, permitAll, scheduler, loopsGroup, mp);
         final PostOffice postOffice = new PostOffice(subscriptions,
@@ -330,5 +333,58 @@ public class MQTTConnectionPublishTest {
             .until(mqttConnection::isConnected);
         MqttConnAckMessage connAckMsg = channel.readOutbound();
         assertEquals(MqttMessageType.CONNACK, connAckMsg.fixedHeader().messageType());
+    }
+
+    @Test
+    public void givenTheResendTimerWhenItFiresThenTheResendRunsOnTheSessionLoop() throws Exception {
+        final String clientId = NettyUtils.clientID(channel);
+        final CompletableFuture<String> resendThread = new CompletableFuture<>();
+        final ISessionsRepository.SessionData data = new ISessionsRepository.SessionData(clientId,
+            MqttVersion.MQTT_3_1_1, Session.INFINITE_EXPIRY, Clock.systemDefaultZone());
+        final Session session = new Session(data, true, new InMemoryQueue(),
+            new Authorizator(new PermitAllAuthorizatorPolicy())) {
+            @Override
+            public void resendInflightNotAcked() {
+                resendThread.complete(Thread.currentThread().getName());
+            }
+        };
+        session.bind(sut);
+        sut.bindSession(session);
+
+        // the resend timer of an MQTT 3 connection fires on the channel's I/O thread, here the test's thread
+        sut.resendNotAckedPublishes();
+
+        assertEquals(loopsGroup.sessionLoopThreadName(clientId), resendThread.get(5, TimeUnit.SECONDS),
+            "The resend shares its state with the session's commands, so it runs on the session loop");
+    }
+
+    @Test
+    public void givenTheSessionBoundToAnotherConnectionWhenTheResendTimerFiresThenNothingIsResent() throws Exception {
+        final String clientId = NettyUtils.clientID(channel);
+        final AtomicBoolean resent = new AtomicBoolean();
+        final ISessionsRepository.SessionData data = new ISessionsRepository.SessionData(clientId,
+            MqttVersion.MQTT_3_1_1, Session.INFINITE_EXPIRY, Clock.systemDefaultZone());
+        final Session session = new Session(data, true, new InMemoryQueue(),
+            new Authorizator(new PermitAllAuthorizatorPolicy())) {
+            @Override
+            public void resendInflightNotAcked() {
+                resent.set(true);
+            }
+        };
+        sut.bindSession(session);
+        // taken over before the timer fired
+        final BrokerConfiguration config = new BrokerConfiguration(true, false, false, NO_BUFFER_FLUSH);
+        session.bind(new MQTTConnection(new EmbeddedChannel(), config, null, null, null));
+
+        sut.resendNotAckedPublishes();
+
+        // a command routed after the resend runs after it on the same session loop
+        final CompletableFuture<Void> routedAfter = new CompletableFuture<>();
+        loopsGroup.routeCommand(clientId, "after the resend", () -> {
+            routedAfter.complete(null);
+            return null;
+        });
+        routedAfter.get(5, TimeUnit.SECONDS);
+        assertFalse(resent.get(), "A connection no longer bound to the session must not resend its messages");
     }
 }
