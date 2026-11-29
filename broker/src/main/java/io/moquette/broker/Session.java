@@ -96,6 +96,9 @@ class Session {
     private final Map<Integer, MqttPublishMessage> qos2Receiving = new HashMap<>();
     private ISessionsRepository.SessionData data;
     private boolean resendingNonAcked = false;
+    // packet ids in flight that hold a slot of the bound connection's send quota. A message sent on an earlier
+    // connection holds none on this one, so its resend takes one; a resend on the connection that sent it doesn't.
+    private final Set<Integer> sendSlotHolders = new HashSet<>();
 
     Session(ISessionsRepository.SessionData data, boolean clean, SessionMessageQueue<SessionRegistry.EnqueuedMessage> sessionQueue,
             Authorizator authorizator) {
@@ -135,7 +138,33 @@ class Session {
     }
 
     void bind(MQTTConnection mqttConnection) {
+        if (this.mqttConnection != mqttConnection) {
+            // a new connection comes with a send quota of its own, none of its slots is taken yet
+            sendSlotHolders.clear();
+        }
         this.mqttConnection = mqttConnection;
+    }
+
+    private void takeSendSlot(int packetId) {
+        if (sendSlotHolders.add(packetId)) {
+            mqttConnection.sendQuota().consumeSlot();
+        }
+    }
+
+    private void releaseSendSlot(int packetId) {
+        if (sendSlotHolders.remove(packetId)) {
+            mqttConnection.sendQuota().releaseSlot();
+        }
+    }
+
+    private int slotsNeededToResend(Collection<Integer> packetIds) {
+        int needed = 0;
+        for (Integer packetId : packetIds) {
+            if (!sendSlotHolders.contains(packetId)) {
+                needed++;
+            }
+        }
+        return needed;
     }
 
     boolean isBoundTo(MQTTConnection mqttConnection) {
@@ -223,8 +252,9 @@ class Session {
         }
         Utils.release(removed, "target session - phase 1 Qos2 pull from inflight");
         if (removed instanceof SessionRegistry.PubRelMarker) {
+            // a duplicate PUBREC, as to a PUBLISH resent before the first PUBREC arrived: the flow stays in its
+            // second step, holding its send slot until PUBCOMP, and the PUBREL is sent again
             LOG.info("Received a PUBREC for packetId that was already moved in second step of Qos2");
-            return;
         }
 
         if (mqttConnection == null) {
@@ -257,8 +287,12 @@ class Session {
             LOG.info("Received PUBCOMP {} for session {} with no active connection", messageID, getClientID());
             return;
         }
-        mqttConnection.sendQuota().releaseSlot();
-        drainQueueToConnection();
+        releaseSendSlot(messageID);
+        if (resendingNonAcked) {
+            resendInflightNotAcked();
+        } else {
+            drainQueueToConnection();
+        }
 
         // TODO notify the interceptor
 //                final InterceptAcknowledgedMessage interceptAckMsg = new InterceptAcknowledgedMessage(inflightMsg,
@@ -297,6 +331,11 @@ class Session {
         }
 
         MqttProperties.MqttProperty[] mqttProperties = publishRequest.updatePublicationExpiryIfPresentOrAdd();
+        if (mqttConnection.exceedsClientMaximumPacketSize(publishRequest.getTopic().toString(),
+                publishRequest.getPublishingQos(), publishRequest.getPayload(), mqttProperties)) {
+            // MQTT-3.1.2-25 discarded without sending it, as if it had completed sending it
+            return;
+        }
         MqttPublishMessage publishMsg = MQTTConnection.createPublishMessage(publishRequest.getTopic().toString(),
             publishRequest.getPublishingQos(), publishRequest.getPayload(), 0,
             publishRequest.retained, false, mqttProperties);
@@ -332,23 +371,28 @@ class Session {
         Utils.retain(publishRequest, "target session - forward to inflight or queue");
 
         if (canSkipQueue(localMqttConnectionRef)) {
-            mqttConnection.sendQuota().consumeSlot();
+            MqttProperties.MqttProperty[] mqttProperties = publishRequest.updatePublicationExpiryIfPresentOrAdd();
+            if (localMqttConnectionRef.exceedsClientMaximumPacketSize(publishRequest.topic.toString(),
+                    publishRequest.getPublishingQos(), publishRequest.payload, mqttProperties)) {
+                // MQTT-3.1.2-25 discarded without sending it, as if it had completed sending it
+                Utils.release(publishRequest, "target session - exceeds client maximum packet size");
+                return;
+            }
             int packetId = localMqttConnectionRef.nextPacketId();
+            takeSendSlot(packetId);
 
             LOG.debug("Adding into inflight for session {} at QoS {}", getClientID(), publishRequest.getPublishingQos());
 
             EnqueuedMessage old = inflightWindow.put(packetId, publishRequest);
-            // If there already was something, release it.
+            // If there already was something, release it. Its send slot, if it held one, is the new message's now.
             if (old != null) {
                 Utils.release(old, "target session - replace existing slot");
-                mqttConnection.sendQuota().releaseSlot();
             }
             if (resendInflightOnTimeout) {
                 LOG.info("Adding into inflight resend");
                 inflightTimeouts.add(new InFlightPacket(packetId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
             }
 
-            MqttProperties.MqttProperty[] mqttProperties = publishRequest.updatePublicationExpiryIfPresentOrAdd();
             MqttPublishMessage publishMsg = MQTTConnection.createPublishMessage(
                 publishRequest.topic.toString(), publishRequest.getPublishingQos(),
                 publishRequest.payload, packetId, publishRequest.retained, false, mqttProperties);
@@ -395,7 +439,7 @@ class Session {
             LOG.info("Received PUBACK {} for session {} with no active connection", ackPacketId, getClientID());
             return;
         }
-        mqttConnection.sendQuota().releaseSlot();
+        releaseSendSlot(ackPacketId);
         LOG.debug("Received PUBACK {} for session {}", ackPacketId, getClientID());
         if (resendingNonAcked) {
             resendInflightNotAcked();
@@ -428,28 +472,53 @@ class Session {
             debugLogPacketIds(nonAckPacketIds);
         }
 
-        if (nonAckPacketIds.size() > mqttConnection.sendQuota().availableSlots()) {
+        // a message resent on the connection that sent it still holds its send slot, only the others take one
+        while (slotsNeededToResend(nonAckPacketIds) > mqttConnection.sendQuota().availableSlots()) {
             // Send quota is smaller than the inflight messages to resend, split it.
-            // Next partition will be sent on PUBREC or PUBACK reception to continue flushing the in flight.
+            // Next partition will be sent on PUBACK, PUBREC or PUBCOMP reception to continue flushing the in flight.
             resendingNonAcked = true;
-            List<Integer> partition = nonAckPacketIds.stream()
-                .limit(mqttConnection.sendQuota().availableSlots())
-                .collect(Collectors.toList());
+            int freeSlots = mqttConnection.sendQuota().availableSlots();
+            if (freeSlots <= 0) {
+                // no slot to resend into: the next PUBACK or PUBCOMP continues
+                return;
+            }
+            List<Integer> partition = new ArrayList<>();
+            for (Integer packetId : nonAckPacketIds) {
+                if (!sendSlotHolders.contains(packetId)) {
+                    if (freeSlots == 0) {
+                        break;
+                    }
+                    freeSlots--;
+                }
+                partition.add(packetId);
+            }
 
-            resendNonAckedIdsPartition(partition);
+            final int sent = resendNonAckedIdsPartition(partition);
 
             // clean up the partition sent
             for (Integer id : partition) {
                 nonAckPacketIds.remove(id);
             }
-        } else {
-            resendNonAckedIdsPartition(nonAckPacketIds);
-            resendingNonAcked = false;
+            if (sent > 0) {
+                return;
+            }
+            // nothing of the partition was sent, all its messages were dropped: no acknowledge will come to
+            // continue with the next partition, so go on with it now.
         }
-
+        final boolean wasResending = resendingNonAcked;
+        final int sent = resendNonAckedIdsPartition(nonAckPacketIds);
+        resendingNonAcked = false;
+        if (sent == 0 && wasResending) {
+            // same for the last partition: no acknowledge will come to drain the queue
+            drainQueueToConnection();
+        }
     }
 
-    private void resendNonAckedIdsPartition(Collection<Integer> packetIdsToResend) {
+    /**
+     * @return the number of packets sent, the ones dropped are not counted.
+     */
+    private int resendNonAckedIdsPartition(Collection<Integer> packetIdsToResend) {
+        int sent = 0;
         for (Integer notAckPacketId : packetIdsToResend) {
             final EnqueuedMessage msg = inflightWindow.get(notAckPacketId);
             if (msg == null) {
@@ -462,19 +531,31 @@ class Session {
                     LOG.info("Adding into inflight resend");
                     inflightTimeouts.add(new InFlightPacket(notAckPacketId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
                 }
+                // the QoS2 flow holds its slot until PUBCOMP, which releases it
+                takeSendSlot(notAckPacketId);
                 mqttConnection.sendIfWritableElseDrop(pubRel);
+                sent++;
             } else {
                 final PublishedMessage pubMsg = (PublishedMessage) msg;
                 final Topic topic = pubMsg.topic;
                 if (currentPrincipalCannotRead(topic)) {
                     // session taken over by a principal that can't read the topic, drop instead of resending
                     inflightWindow.remove(notAckPacketId);
+                    releaseSendSlot(notAckPacketId);
                     Utils.release(pubMsg, "target session - resend inflight drop unauthorized");
                     continue;
                 }
                 final MqttQoS qos = pubMsg.publishingQos;
                 final ByteBuf payload = pubMsg.payload;
                 final MqttProperties.MqttProperty<?>[] mqttProperties = pubMsg.mqttProperties;
+                if (mqttConnection.exceedsClientMaximumPacketSize(topic.toString(), qos, payload, mqttProperties)) {
+                    // a reconnected client could announce a smaller maximum: MQTT-3.1.2-25 discarded without
+                    // sending it, as if it had completed sending it
+                    inflightWindow.remove(notAckPacketId);
+                    releaseSendSlot(notAckPacketId);
+                    Utils.release(pubMsg, "target session - resend inflight exceeds client maximum packet size");
+                    continue;
+                }
                 // message fetched from map, but not removed from map. No need to duplicate or release.
                 MqttPublishMessage publishMsg = MQTTConnection.createNotRetainedDuplicatedPublishMessage(
                     notAckPacketId, topic, qos, payload, mqttProperties);
@@ -482,11 +563,12 @@ class Session {
                     LOG.info("Adding into inflight resend");
                     inflightTimeouts.add(new InFlightPacket(notAckPacketId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
                 }
+                takeSendSlot(notAckPacketId);
                 mqttConnection.sendPublish(publishMsg);
-
-                mqttConnection.sendQuota().consumeSlot();
+                sent++;
             }
         }
+        return sent;
     }
 
     private void debugLogPacketIds(Collection<Integer> packetIds) {
@@ -535,21 +617,27 @@ class Session {
                 continue;
             }
 
-            mqttConnection.sendQuota().consumeSlot();
+            MqttProperties.MqttProperty[] mqttProperties = msgPub.updatePublicationExpiryIfPresentOrAdd();
+            if (mqttConnection.exceedsClientMaximumPacketSize(msgPub.topic.toString(), msgPub.publishingQos,
+                    msgPub.payload, mqttProperties)) {
+                // MQTT-3.1.2-25 discarded without sending it, as if it had completed sending it
+                Utils.release(msg, "target session - drain queue exceeds client maximum packet size");
+                continue;
+            }
+
             int sendPacketId = mqttConnection.nextPacketId();
+            takeSendSlot(sendPacketId);
 
             // Putting it in a map, but the retain is cancelled out by the below release.
             EnqueuedMessage old = inflightWindow.put(sendPacketId, msg);
+            // Its send slot, if it held one, is the new message's now.
             if (old != null) {
                 Utils.release(old, "target session - drain queue push to inflight");
-                mqttConnection.sendQuota().releaseSlot();
             }
             if (resendInflightOnTimeout) {
                 LOG.info("Adding into inflight drain");
                 inflightTimeouts.add(new InFlightPacket(sendPacketId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
             }
-
-            MqttProperties.MqttProperty[] mqttProperties = msgPub.updatePublicationExpiryIfPresentOrAdd();
 
             MqttPublishMessage publishMsg = MQTTConnection.createNotRetainedPublishMessage(
                 msgPub.topic.toString(),
@@ -569,6 +657,17 @@ class Session {
 
     public void reconnectSession() {
         LOG.trace("Republishing all saved messages for session {}", this);
+        if (resendingNonAcked) {
+            // a resend split by the send quota of an earlier connection starts over: the new connection has a
+            // quota of its own
+            resendingNonAcked = false;
+            if (resendInflightOnTimeout) {
+                // the ids that resend didn't reach yet had their resend timeouts drained when it started: due now
+                for (Integer packetId : nonAckPacketIds) {
+                    inflightTimeouts.add(new InFlightPacket(packetId, 0, inFlightSeqNumber.getAndIncrement()));
+                }
+            }
+        }
         resendInflightNotAcked();
 
         if (!resendingNonAcked) {

@@ -1,4 +1,6 @@
 Version 0.19-SNAPSHOT
+   [feature] Honor the Maximum Packet Size of a MQTT5 client: a bigger PUBLISH is discarded, a Maximum Packet Size of 0 refused. (#1015)
+   [fix] Count the send quota per message in flight, so timer resends, resends after a reconnection and split resends no longer shrink or overflow it; a duplicate PUBREC is answered with PUBREL. (#1012)
    [fix] In ACL files avoid to parse last topic wildcards (`#`) as comment markers. (#998)
    [fix] Avoid to crash loop by NPE if receiving a PUBACK after DISCONNECT. (#996)
    [feature] Added MQTT5 enhanced authentication support with SCRAM-SHA-256, via a pluggable ExtendedAuthenticator SPI and a new `moquette-scramauthenticator` module that loads users from `config/users.yaml`. (#993)
