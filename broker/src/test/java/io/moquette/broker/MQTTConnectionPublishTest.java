@@ -45,6 +45,7 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -169,6 +170,25 @@ public class MQTTConnectionPublishTest {
 
         // Verify
         assertFalse(channel.isOpen(), "Connection should be closed by the broker");
+    }
+
+    @Test
+    public void givenPublishOnTopicDeeperThanTheLimitThenConnectionIsDroppedAndTheMessageIsNotRetained() {
+        connectMqtt5AndVerifyAck(sut);
+        final String deepTopic = String.join("/", Collections.nCopies(BrokerConstants.MAX_TOPIC_DEPTH + 1, "a"));
+        MqttPublishMessage publish = MqttMessageBuilders.publish()
+            .topicName(deepTopic)
+            .retained(false)
+            .qos(MqttQoS.AT_LEAST_ONCE)
+            .messageId(1)
+            .payload(payload).build();
+
+        sut.processPublish(publish);
+
+        // Verify
+        assertFalse(channel.isOpen(), "Connection should be closed by the broker");
+        assertEquals(1, publish.refCnt(), "The broker must not keep a reference to a refused message");
+        publish.release();
     }
 
     @Test
