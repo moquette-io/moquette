@@ -1309,7 +1309,16 @@ final class MQTTConnection {
     }
 
     public void resendNotAckedPublishes() {
-        bindedSession.resendInflightNotAcked();
+        final String clientId = getClientId();
+        // The timer fires on the channel's I/O thread. The resend reads and changes the in flight window and the
+        // send quota, which the session's other commands change on its session loop.
+        postOffice.routeCommand(clientId, "RESEND NOT ACKED", () -> {
+            checkMatchSessionLoop(clientId);
+            if (isBoundToSession()) {
+                bindedSession.resendInflightNotAcked();
+            }
+            return null;
+        });
     }
 
     int nextPacketId() {
