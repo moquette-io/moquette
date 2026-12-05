@@ -43,16 +43,18 @@ final class MemoryRetainedRepository implements IRetainedRepository {
     }
 
     @Override
-    public void retain(Topic topic, MqttPublishMessage msg) {
+    public void retain(Topic topic, MqttPublishMessage msg, SourceIdentity source) {
         byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg));
+        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, 
+            extractPropertiesArray(msg), source);
         storage.put(topic, toStore);
     }
 
     @Override
-    public void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime) {
+    public void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime, SourceIdentity source) {
         byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), expiryTime);
+        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, 
+            extractPropertiesArray(msg), expiryTime, source);
         storageExpire.put(topic, toStore);
     }
 

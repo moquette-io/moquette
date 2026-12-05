@@ -724,7 +724,7 @@ class PostOffice {
         if (routes.isAllSuccess()) {
             // QoS1 message was enqueued successfully to every event loop
             connection.sendPubAck(messageID);
-            manageRetain(topic, msg);
+            manageRetain(topic, msg, SourceIdentity.of(clientId, username));
             interceptor.notifyTopicPublished(msg, clientId, username);
         } else {
             // some session event loop enqueue raised a problem
@@ -752,7 +752,7 @@ class PostOffice {
         return isValid;
     }
 
-    private void manageRetain(Topic topic, MqttPublishMessage msg) {
+    private void manageRetain(Topic topic, MqttPublishMessage msg, SourceIdentity source) {
         if (isRetained(msg)) {
             if (!msg.payload().isReadable()) {
                 retainedRepository.cleanRetained(topic);
@@ -765,11 +765,11 @@ class PostOffice {
                     Duration messageExpiry = Duration.ofSeconds(getIntProperty(publishProperties,
                         MqttPropertyType.PUBLICATION_EXPIRY_INTERVAL));
                     Instant expiryTime = Instant.now().plus(messageExpiry);
-                    retainedRepository.retain(topic, msg, expiryTime);
+                    retainedRepository.retain(topic, msg, expiryTime, source);
                     // track the topic to be wiped
                     retainedMessagesExpirationService.track(topic.toString(), new ExpirableTopic(topic, expiryTime));
                 } else {
-                    retainedRepository.retain(topic, msg);
+                    retainedRepository.retain(topic, msg, source);
                 }
             }
         }
@@ -1037,7 +1037,7 @@ class PostOffice {
         if (publishRoutings.isAllSuccess()) {
             // QoS2 PUB message was enqueued successfully to every event loop
             connection.sendPubRec(messageID);
-            manageRetain(topic, msg);
+            manageRetain(topic, msg, SourceIdentity.of(clientId, username));
             interceptor.notifyTopicPublished(msg, clientId, username);
         } else {
             // some session event loop enqueue raised a problem
@@ -1085,7 +1085,7 @@ class PostOffice {
             retainedRepository.cleanRetained(topic);
             return publishResult;
         }
-        retainedRepository.retain(topic, msg);
+        retainedRepository.retain(topic, msg, SourceIdentity.unauthenticated(INTERNAL_PUBLISHER));
         return publishResult;
     }
 

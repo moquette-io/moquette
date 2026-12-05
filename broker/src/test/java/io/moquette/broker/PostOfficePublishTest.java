@@ -251,7 +251,7 @@ public class PostOfficePublishTest {
         this.retainedRepository.retain(new Topic(NEWS_TOPIC), MqttMessageBuilders.publish()
             .payload(payload1)
             .qos(AT_LEAST_ONCE)
-            .build());
+            .build(), SourceIdentity.of("client", "user"));
         // Retaining a msg does not release the payload.
         payload1.release();
 
