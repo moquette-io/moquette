@@ -15,6 +15,7 @@ import static io.moquette.broker.config.IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME;
 import static io.moquette.broker.config.IConfig.AUTHENTICATOR_CLASS_NAME;
 import static io.moquette.broker.config.IConfig.AUTHORIZATOR_CLASS_NAME;
 import static io.moquette.broker.config.IConfig.BUFFER_FLUSH_MS_PROPERTY_NAME;
+import static io.moquette.broker.config.IConfig.CHECK_RETAIN_SOURCE_PROPERTY_NAME;
 import static io.moquette.broker.config.IConfig.DATA_PATH_PROPERTY_NAME;
 import static io.moquette.broker.config.IConfig.DEFAULT_NETTY_MAX_BYTES_IN_MESSAGE;
 import static io.moquette.broker.config.IConfig.ENABLE_TELEMETRY_NAME;
@@ -154,6 +155,23 @@ public class FluentConfig {
 
     public FluentConfig disablePeerCertificateAsUsername() {
         configAccumulator.put(PEER_CERTIFICATE_AS_USERNAME, "false");
+        return this;
+    }
+
+    /**
+     * Re-check, before delivering a retained message, that its publisher still has write permission on the topic.
+     * Enabled by default.
+     * */
+    public FluentConfig enableCheckRetainSource() {
+        configAccumulator.put(CHECK_RETAIN_SOURCE_PROPERTY_NAME, "true");
+        return this;
+    }
+
+    /**
+     * Deliver retained messages without re-checking the current write permission of their publisher.
+     * */
+    public FluentConfig disableCheckRetainSource() {
+        configAccumulator.put(CHECK_RETAIN_SOURCE_PROPERTY_NAME, "false");
         return this;
     }
 
