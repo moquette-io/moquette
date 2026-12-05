@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public class H2RetainedRepository implements IRetainedRepository {
 
@@ -45,10 +46,12 @@ public class H2RetainedRepository implements IRetainedRepository {
 
     @Override
     public void retain(Topic topic, MqttPublishMessage msg, SourceIdentity source) {
-        byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, 
-            extractPropertiesArray(msg), source);
-        retainedMap.put(topic, toStore);
+        retainedMap.put(topic, newRetainedMessage(topic, msg, Objects.requireNonNull(source, "source can't be null"), null));
+    }
+
+    @Override
+    public void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg) {
+        retainedMap.put(topic, newRetainedMessage(topic, msg, null, null));
     }
 
     private static MqttProperties.MqttProperty[] extractPropertiesArray(MqttPublishMessage msg) {
@@ -58,10 +61,22 @@ public class H2RetainedRepository implements IRetainedRepository {
 
     @Override
     public void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime, SourceIdentity source) {
+        retainedExpireMap.put(topic, newRetainedMessage(topic, msg, Objects.requireNonNull(source, "source can't be null"), expiryTime));
+    }
+
+    @Override
+    public void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg, Instant expiryTime) {
+        retainedExpireMap.put(topic, newRetainedMessage(topic, msg, null, expiryTime));
+    }
+
+    private static RetainedMessage newRetainedMessage(Topic topic, MqttPublishMessage msg, SourceIdentity source,
+                                                      Instant expiryTime) {
         byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, 
-            extractPropertiesArray(msg), expiryTime, source);
-        retainedExpireMap.put(topic, toStore);
+        if (expiryTime == null) {
+            return new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), source);
+        }
+        return new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg),
+            expiryTime, source);
     }
 
     private static byte[] payloadToByteArray(MqttPublishMessage msg) {
@@ -120,6 +135,8 @@ public class H2RetainedRepository implements IRetainedRepository {
         private static final byte PROPERTIES_FLAG = MESSAGE_EXPIRY_FLAG << 1;
         private static final byte PUBLISHER_CLIENT_ID_FLAG = PROPERTIES_FLAG << 1;
         private static final byte PUBLISHER_USERNAME_FLAG = PUBLISHER_CLIENT_ID_FLAG << 1;
+        // the publisher is the broker itself (internal publish), no clientId nor username are stored
+        private static final byte PUBLISHER_INTERNAL_FLAG = PUBLISHER_USERNAME_FLAG << 1;
 
         @Override
         public int getMemory(RetainedMessage retainedMsg) {
@@ -130,7 +147,7 @@ public class H2RetainedRepository implements IRetainedRepository {
             if (retainedMsg.getExpiryTime() != null) {
                 bytesSize += 8; // long
             }
-            if (retainedMsg.getSource().isPresent()) {
+            if (retainedMsg.getSource().isPresent() && !retainedMsg.getSource().get().isInternal()) {
                 final SourceIdentity source = retainedMsg.getSource().get();
                 bytesSize += StringDataType.INSTANCE.getMemory(source.getClientId());
                 if (source.getUsername().isPresent()) {
@@ -160,9 +177,14 @@ public class H2RetainedRepository implements IRetainedRepository {
             }
 
             if (retainedMsg.getSource().isPresent()) {
-                flagsBitmask = (byte) (flagsBitmask | PUBLISHER_CLIENT_ID_FLAG);
-                if (retainedMsg.getSource().get().getUsername().isPresent()) {
-                    flagsBitmask = (byte) (flagsBitmask | PUBLISHER_USERNAME_FLAG);
+                final SourceIdentity source = retainedMsg.getSource().get();
+                if (source.isInternal()) {
+                    flagsBitmask = (byte) (flagsBitmask | PUBLISHER_INTERNAL_FLAG);
+                } else {
+                    flagsBitmask = (byte) (flagsBitmask | PUBLISHER_CLIENT_ID_FLAG);
+                    if (source.getUsername().isPresent()) {
+                        flagsBitmask = (byte) (flagsBitmask | PUBLISHER_USERNAME_FLAG);
+                    }
                 }
             }
 
@@ -171,7 +193,7 @@ public class H2RetainedRepository implements IRetainedRepository {
             if (retainedMsg.getExpiryTime() != null) {
                 buff.putLong(retainedMsg.getExpiryTime().toEpochMilli());
             }
-            if (retainedMsg.getSource().isPresent()) {
+            if (retainedMsg.getSource().isPresent() && !retainedMsg.getSource().get().isInternal()) {
                 final SourceIdentity source = retainedMsg.getSource().get();
                 StringDataType.INSTANCE.write(buff, source.getClientId());
                 if (source.getUsername().isPresent()) {
@@ -204,13 +226,15 @@ public class H2RetainedRepository implements IRetainedRepository {
             }
 
             final SourceIdentity source;
-            if ((flags & PUBLISHER_CLIENT_ID_FLAG) > 0) {
+            if ((flags & PUBLISHER_INTERNAL_FLAG) > 0) {
+                source = SourceIdentity.internal();
+            } else if ((flags & PUBLISHER_CLIENT_ID_FLAG) > 0) {
                 final String publisherClientId = StringDataType.INSTANCE.read(buff);
                 final String publisherUsername = (flags & PUBLISHER_USERNAME_FLAG) > 0 ?
                     StringDataType.INSTANCE.read(buff) : null;
                 source = SourceIdentity.of(publisherClientId, publisherUsername);
             } else {
-                // written by a version that didn't track the publisher
+                // not tracked: written by a version that didn't track the publisher, or with check_retain_source disabled
                 source = null;
             }
 

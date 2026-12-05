@@ -261,12 +261,12 @@ public class Server {
             clock, globalSessionExpiry, loopsGroup, metricsProvider);
 
         final MqttQoS serverGrantedQoS = parseMaxGrantedQoS(config);
+        final BrokerConfiguration brokerConfig = new BrokerConfiguration(config);
         dispatcher = new PostOffice(subscriptions, retainedRepository, sessions, sessionsRepository, interceptor,
-            authorizator, loopsGroup, clock, serverGrantedQoS, metricsProvider);
+            authorizator, loopsGroup, clock, serverGrantedQoS, metricsProvider, brokerConfig.isCheckRetainSource());
         if (topicRewriter != null) {
             dispatcher.setTopicRewriter(topicRewriter);
         }
-        final BrokerConfiguration brokerConfig = new BrokerConfiguration(config);
         MQTTConnectionFactory connectionFactory = new MQTTConnectionFactory(brokerConfig, authenticator, sessions,
                                                                             dispatcher);
 

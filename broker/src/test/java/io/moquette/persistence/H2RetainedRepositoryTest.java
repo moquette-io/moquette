@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class H2RetainedRepositoryTest {
 
@@ -123,5 +124,25 @@ public class H2RetainedRepositoryTest {
         assertEquals(SourceIdentity.of("empty-user-client", ""), loaded.getSource().get());
         assertEquals("", loaded.getSource().get().getUsername().get());
         assertNotEquals(SourceIdentity.unauthenticated("empty-user-client"), loaded.getSource().get());
+    }
+
+    @Test
+    public void internalPublisherIsStoredAndLoaded() {
+        repository.retain(new Topic("a/b"), publishOf("a/b"), SourceIdentity.internal());
+
+        RetainedMessage loaded = reloadSingle("a/b");
+
+        assertEquals(SourceIdentity.internal(), loaded.getSource().get());
+        assertTrue(loaded.getSource().get().isInternal());
+    }
+
+    @Test
+    public void messageStoredWithoutSourceIsLoadedWithoutSource() {
+        repository.retainWithoutSourceIdentity(new Topic("a/b"), publishOf("a/b"));
+
+        RetainedMessage loaded = reloadSingle("a/b");
+
+        assertFalse(loaded.getSource().isPresent());
+        assertEquals("payload", new String(loaded.getPayload(), StandardCharsets.UTF_8));
     }
 }

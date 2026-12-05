@@ -26,10 +26,12 @@ public final class SourceIdentity {
 
     private final String clientId;
     private final String username;
+    private final boolean internal;
 
-    private SourceIdentity(String clientId, String username) {
+    private SourceIdentity(String clientId, String username, boolean internal) {
         this.clientId = Objects.requireNonNull(clientId, "clientId can't be null");
         this.username = username;
+        this.internal = internal;
     }
 
     /**
@@ -37,11 +39,24 @@ public final class SourceIdentity {
      *                 a valid username (MQTT doesn't forbid it) and it's distinct from no username.
      * */
     public static SourceIdentity of(String clientId, String username) {
-        return new SourceIdentity(clientId, username);
+        return new SourceIdentity(clientId, username, false);
     }
 
     public static SourceIdentity unauthenticated(String clientId) {
-        return new SourceIdentity(clientId, null);
+        return new SourceIdentity(clientId, null, false);
+    }
+
+    /**
+     * Identity of the broker itself, used for messages published by the embedding application through
+     * the internal publish. It's not a client, so it's never subject to authorization checks and
+     * it can't be forged by a client choosing a particular clientId.
+     * */
+    public static SourceIdentity internal() {
+        return new SourceIdentity("internal_publisher", null, true);
+    }
+
+    public boolean isInternal() {
+        return internal;
     }
 
     public String getClientId() {
@@ -64,16 +79,17 @@ public final class SourceIdentity {
             return false;
         }
         SourceIdentity that = (SourceIdentity) o;
-        return clientId.equals(that.clientId) && Objects.equals(username, that.username);
+        return internal == that.internal && clientId.equals(that.clientId) && Objects.equals(username, that.username);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(clientId, username);
+        return Objects.hash(clientId, username, internal);
     }
 
     @Override
     public String toString() {
-        return "SourceIdentity{clientId='" + clientId + "', username=" + (username == null ? "<none>" : "'" + username + "'") + '}';
+        return "SourceIdentity{clientId='" + clientId + "', username=" + (username == null ? "<none>" : "'" + username + "'")
+            + (internal ? ", internal" : "") + '}';
     }
 }
