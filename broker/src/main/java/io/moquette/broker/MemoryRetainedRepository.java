@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -43,17 +44,33 @@ final class MemoryRetainedRepository implements IRetainedRepository {
     }
 
     @Override
-    public void retain(Topic topic, MqttPublishMessage msg) {
-        byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg));
-        storage.put(topic, toStore);
+    public void retain(Topic topic, MqttPublishMessage msg, SourceIdentity source) {
+        storage.put(topic, newRetainedMessage(topic, msg, Objects.requireNonNull(source, "source can't be null"), null));
     }
 
     @Override
-    public void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime) {
+    public void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg) {
+        storage.put(topic, newRetainedMessage(topic, msg, null, null));
+    }
+
+    @Override
+    public void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime, SourceIdentity source) {
+        storageExpire.put(topic, newRetainedMessage(topic, msg, Objects.requireNonNull(source, "source can't be null"), expiryTime));
+    }
+
+    @Override
+    public void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg, Instant expiryTime) {
+        storageExpire.put(topic, newRetainedMessage(topic, msg, null, expiryTime));
+    }
+
+    private static RetainedMessage newRetainedMessage(Topic topic, MqttPublishMessage msg, SourceIdentity source,
+                                                      Instant expiryTime) {
         byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), expiryTime);
-        storageExpire.put(topic, toStore);
+        if (expiryTime == null) {
+            return new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), source);
+        }
+        return new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg),
+            expiryTime, source);
     }
 
     private static MqttProperties.MqttProperty[] extractPropertiesArray(MqttPublishMessage msg) {

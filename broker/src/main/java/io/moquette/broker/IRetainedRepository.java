@@ -25,9 +25,22 @@ public interface IRetainedRepository {
 
     void cleanRetained(Topic topic);
 
-    void retain(Topic topic, MqttPublishMessage msg);
+    /**
+     * Retain a message, remembering who published it.
+     *
+     * @param source the identity of the publisher, mustn't be null.
+     * */
+    void retain(Topic topic, MqttPublishMessage msg, SourceIdentity source);
 
-    void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime);
+    void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime, SourceIdentity source);
+
+    /**
+     * Retain a message without storing the identity of its publisher, used when the identity is not needed
+     * (check_retain_source disabled).
+     * */
+    void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg);
+
+    void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg, Instant expiryTime);
 
     boolean isEmpty();
 
