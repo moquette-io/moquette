@@ -6,6 +6,7 @@ import io.netty.handler.codec.mqtt.MqttQoS;
 
 import java.io.Serializable;
 import java.time.Instant;
+import java.util.Optional;
 
 public class RetainedMessage /*implements Serializable*/{
 
@@ -14,16 +15,22 @@ public class RetainedMessage /*implements Serializable*/{
     private final byte[] payload;
     private final MqttProperties.MqttProperty[] properties;
     private Instant expiryTime;
+    // identity of the publisher, used to re-check its write authorization when delivering the retained message.
+    // null only for messages stored by versions that didn't track the publisher.
+    private final SourceIdentity source;
 
-    public RetainedMessage(Topic topic, MqttQoS qos, byte[] payload, MqttProperties.MqttProperty[] properties) {
+    public RetainedMessage(Topic topic, MqttQoS qos, byte[] payload, MqttProperties.MqttProperty[] properties,
+                           SourceIdentity source) {
         this.topic = topic;
         this.qos = qos;
         this.payload = payload;
         this.properties = properties;
+        this.source = source;
     }
 
-    public RetainedMessage(Topic topic, MqttQoS qos, byte[] rawPayload, MqttProperties.MqttProperty[] properties, Instant expiryTime) {
-        this(topic, qos, rawPayload, properties);
+    public RetainedMessage(Topic topic, MqttQoS qos, byte[] rawPayload, MqttProperties.MqttProperty[] properties,
+                           Instant expiryTime, SourceIdentity source) {
+        this(topic, qos, rawPayload, properties, source);
         this.expiryTime = expiryTime;
     }
 
@@ -45,5 +52,12 @@ public class RetainedMessage /*implements Serializable*/{
 
     public MqttProperties.MqttProperty[] getMqttProperties() {
         return properties;
+    }
+
+    /**
+     * @return the identity of the publisher, empty if the message was stored without tracking the publisher.
+     * */
+    public Optional<SourceIdentity> getSource() {
+        return Optional.ofNullable(source);
     }
 }

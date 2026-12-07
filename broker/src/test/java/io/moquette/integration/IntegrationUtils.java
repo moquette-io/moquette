@@ -16,6 +16,7 @@
 
 package io.moquette.integration;
 
+import org.apache.commons.codec.digest.DigestUtils;
 import org.eclipse.paho.client.mqttv3.IMqttActionListener;
 import org.eclipse.paho.client.mqttv3.IMqttAsyncClient;
 import org.eclipse.paho.client.mqttv3.IMqttClient;
@@ -23,7 +24,10 @@ import org.eclipse.paho.client.mqttv3.MqttException;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Properties;
 
 import static io.moquette.broker.config.IConfig.DATA_PATH_PROPERTY_NAME;
@@ -51,6 +55,33 @@ public final class IntegrationUtils {
             throw new IOException("Can't create the new folder path: " + dir.getAbsolutePath());
         }
         return dir;
+    }
+
+    /**
+     * Writes a password file in the format expected by the file based authenticator,
+     * "username:sha256(password)", one line per user. An existing file is overwritten.
+     *
+     * @param file the path of the file to write.
+     * @param credentials map of username to clear text password.
+     * @return the file path.
+     * */
+    public static Path writePasswordFile(Path file, Map<String, String> credentials) throws IOException {
+        StringBuilder content = new StringBuilder();
+        credentials.forEach((user, password) ->
+            content.append(user).append(':').append(DigestUtils.sha256Hex(password)).append('\n'));
+        return Files.write(file, content.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Writes an ACL file, one line per entry. An existing file is overwritten, so it can be used
+     * to change the ACL between two broker restarts.
+     *
+     * @param file the path of the file to write.
+     * @param lines the ACL lines, e.g. "user alice", "topic readwrite a/b".
+     * @return the file path.
+     * */
+    public static Path writeAclFile(Path file, String... lines) throws IOException {
+        return Files.write(file, (String.join("\n", lines) + "\n").getBytes(StandardCharsets.UTF_8));
     }
 
     public static String tempH2Path(Path tempFolder) {

@@ -44,14 +44,14 @@ public class MemoryRetainedRepositoryTest {
             .topicName("foo/bar/baz")
             .retained(true)
             .payload(Unpooled.buffer(0))
-            .build());
+            .build(), SourceIdentity.of("client", "user"));
         repository.retain(otherRetainedTopic, MqttMessageBuilders
             .publish()
             .qos(MqttQoS.AT_LEAST_ONCE)
             .topicName("foo/bar/bazzz")
             .retained(true)
             .payload(Unpooled.buffer(0))
-            .build());
+            .build(), SourceIdentity.of("client", "user"));
 
         Collection<RetainedMessage> retainedMessages = repository.retainedOnTopic("foo/bar/baz");
         
@@ -71,14 +71,14 @@ public class MemoryRetainedRepositoryTest {
             .topicName("foo/bar/baz")
             .retained(true)
             .payload(Unpooled.buffer(0))
-            .build());
+            .build(), SourceIdentity.of("client", "user"));
         repository.retain(otherRetainedTopic, MqttMessageBuilders
             .publish()
             .qos(MqttQoS.AT_LEAST_ONCE)
             .topicName("foo/baz/bar")
             .retained(true)
             .payload(Unpooled.buffer(0))
-            .build());
+            .build(), SourceIdentity.of("client", "user"));
 
         Collection<RetainedMessage> retainedMessages = repository.retainedOnTopic("foo/bar/#");
 
@@ -107,14 +107,14 @@ public class MemoryRetainedRepositoryTest {
             .topicName("foo/bar/baz")
             .retained(true)
             .payload(Unpooled.buffer(0))
-            .build());
+            .build(), SourceIdentity.of("client", "user"));
         repository.retain(otherRetainedTopic, MqttMessageBuilders
             .publish()
             .qos(MqttQoS.AT_LEAST_ONCE)
             .topicName("foo/baz/bar")
             .retained(true)
             .payload(Unpooled.buffer(0))
-            .build());
+            .build(), SourceIdentity.of("client", "user"));
 
         Collection<RetainedMessage> retainedMessages = repository.retainedOnTopic("foo/+/baz");
 
