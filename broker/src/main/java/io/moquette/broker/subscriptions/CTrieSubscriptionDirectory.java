@@ -76,6 +76,11 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
         }
     }
 
+    @Override
+    public List<Subscription> clientSubscriptions(String clientId) {
+        return subscriptionsRepository.listSubscriptionsForClient(clientId);
+    }
+
     /**
      * Given a topic string return the clients subscriptions that matches it. Topic string can't
      * contain character # and + because they are reserved to listeners subscriptions, and not topic

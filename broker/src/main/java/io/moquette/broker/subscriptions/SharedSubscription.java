@@ -73,7 +73,7 @@ public final class SharedSubscription implements Comparable<SharedSubscription> 
     /**
      * Create a new Subscription instance from the data present in SharedSubscription
      * */
-    Subscription createSubscription() {
+    public Subscription createSubscription() {
         if (subscriptionId.isPresent()) {
             return new Subscription(clientId, topicFilter, option, shareName.getShareName(), subscriptionId.get());
         } else {

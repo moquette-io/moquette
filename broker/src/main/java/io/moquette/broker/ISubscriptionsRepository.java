@@ -19,7 +19,9 @@ import io.moquette.broker.subscriptions.*;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttSubscriptionOption;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Set;
 
 public interface ISubscriptionsRepository {
@@ -55,4 +57,25 @@ public interface ISubscriptionsRepository {
      * List all shared subscriptions to re-add to the tree during a restart.
      * */
     Collection<SharedSubscription> listAllSharedSubscription();
+
+    /**
+     * List all the subscriptions (shared and not) stored for the given client.
+     *
+     * @param clientId The client to list the subscriptions of.
+     * @return The list of subscriptions owned by clientId.
+     * */
+    default List<Subscription> listSubscriptionsForClient(String clientId) {
+        final List<Subscription> result = new ArrayList<>();
+        for (Subscription sub : listAllSubscriptions()) {
+            if (clientId.equals(sub.getClientId())) {
+                result.add(sub);
+            }
+        }
+        for (SharedSubscription sub : listAllSharedSubscription()) {
+            if (clientId.equals(sub.clientId())) {
+                result.add(sub.createSubscription());
+            }
+        }
+        return result;
+    }
 }

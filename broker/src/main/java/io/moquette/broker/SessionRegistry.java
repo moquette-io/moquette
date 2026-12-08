@@ -260,6 +260,7 @@ public class SessionRegistry {
                 final SessionMessageQueue<EnqueuedMessage> persistentQueue = queueRepository.getOrCreateQueue(session.clientId());
                 queues.remove(session.clientId());
                 Session rehydrated = new Session(session, false, persistentQueue, authorizator);
+                rehydrated.addSubscriptions(subscriptionsDirectory.clientSubscriptions(session.clientId()));
                 pool.put(session.clientId(), rehydrated);
 
                 trackForRemovalOnExpiration(session);

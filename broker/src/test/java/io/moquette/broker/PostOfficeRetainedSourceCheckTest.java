@@ -21,8 +21,6 @@ import io.moquette.broker.security.IAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
 import io.moquette.broker.subscriptions.Topic;
-import io.moquette.metrics.MetricsProvider;
-import io.moquette.metrics.MetricsProviderNull;
 import io.moquette.persistence.MemorySubscriptionsRepository;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -104,12 +102,11 @@ public class PostOfficeRetainedSourceCheckTest {
         subscriptions = new CTrieSubscriptionDirectory();
         subscriptions.init(new MemorySubscriptionsRepository());
         retainedRepository = new MemoryRetainedRepository();
-        final MetricsProvider mp = new MetricsProviderNull();
         final Authorizator authorizator = new Authorizator(policy);
-        loopsGroup = new SessionEventLoopGroup(ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, 1024, mp);
+        loopsGroup = new SessionEventLoopGroup(ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, 1024);
         sessionsRepository = memorySessionsRepository();
         sessionRegistry = new SessionRegistry(subscriptions, sessionsRepository, new MemoryQueueRepository(),
-            authorizator, scheduler, loopsGroup, mp);
+            authorizator, scheduler, loopsGroup);
         sutWithCheckRetainSource(true);
     }
 
@@ -119,10 +116,9 @@ public class PostOfficeRetainedSourceCheckTest {
     }
 
     private void sutWithCheckRetainSource(boolean checkRetainSource) {
-        final MetricsProvider mp = new MetricsProviderNull();
         sut = new PostOffice(subscriptions, retainedRepository, sessionRegistry, sessionsRepository,
             ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, new Authorizator(policy), loopsGroup,
-            Clock.systemDefaultZone(), MqttQoS.EXACTLY_ONCE, mp, checkRetainSource);
+            Clock.systemDefaultZone(), MqttQoS.EXACTLY_ONCE, checkRetainSource);
     }
 
     private MQTTConnection connect(String clientId, EmbeddedChannel channel) throws ExecutionException, InterruptedException {
