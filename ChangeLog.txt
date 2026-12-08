@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] Recreate Session's subscriptions when rehydrating from storage. (#1038)
    [fix] Add `check_retain_source` to recheck ACL rules on retained messages publish. (#1036)
    [fix] In ACL files avoid to parse last topic wildcards (`#`) as comment markers. (#998)
    [fix] Avoid to crash loop by NPE if receiving a PUBACK after DISCONNECT. (#996)
