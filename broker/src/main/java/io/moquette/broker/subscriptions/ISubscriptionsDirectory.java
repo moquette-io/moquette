@@ -53,4 +53,10 @@ public interface ISubscriptionsDirectory {
      * @param clientId The session identifier.
      * */
     void removeSharedSubscriptionsForClient(String clientId);
+
+    /**
+     * @param clientId The session identifier.
+     * @return all the subscriptions (shared and not) held for the given client.
+     * */
+    List<Subscription> clientSubscriptions(String clientId);
 }
