@@ -89,11 +89,12 @@ public class SessionTakeoverQueuedMessagesTest {
         Properties props = IntegrationUtils.prepareTestProperties(IntegrationUtils.tempH2Path(tempFolder));
         props.put(IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
         // ACL file: only "victim" can read the secret topic, only "publisher" can write it, "attacker" has no grants
-        Path aclFile = tempFolder.resolve("acl.conf");
-        Files.write(aclFile, ("user victim\n"
-            + "topic read " + SECRET_TOPIC + "\n"
-            + "user publisher\n"
-            + "topic write " + SECRET_TOPIC + "\n").getBytes(StandardCharsets.UTF_8));
+        final Path aclFile = IntegrationUtils.writeAclFile(tempFolder.resolve("acl.conf"),
+            "user victim",
+                "topic read " + SECRET_TOPIC,
+                "user publisher",
+                "topic write " + SECRET_TOPIC
+        );
         props.put(IConfig.ACL_FILE_PROPERTY_NAME, aclFile.toAbsolutePath().toString());
         server = new Server();
         server.startServer(new MemoryConfig(props), EMPTY_OBSERVERS, null, AUTHENTICATOR, null);

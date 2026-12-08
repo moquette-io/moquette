@@ -52,12 +52,13 @@ public class UnautheticatedUsersAndACLTest {
 
     @Test
     public void brokerWithoutPasswordFileAndAclWithUserSectionFailsToStart() throws IOException {
-        Path aclFile = tempFolder.resolve("acl.conf");
-        Files.write(aclFile, ("user bob\n"
-            + "topic readwrite tenants/bob/private\n").getBytes(StandardCharsets.UTF_8));
+        final Path aclFile = IntegrationUtils.writeAclFile(tempFolder.resolve("acl.conf"),
+            "user bob", 
+            "topic readwrite tenants/bob/private"
+        );
 
-        String dbPath = IntegrationUtils.tempH2Path(tempFolder);
-        Properties props = IntegrationUtils.prepareTestProperties(dbPath);
+        final String dbPath = IntegrationUtils.tempH2Path(tempFolder);
+        final Properties props = IntegrationUtils.prepareTestProperties(dbPath);
         props.put(IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
         props.put(IConfig.ACL_FILE_PROPERTY_NAME, aclFile.toAbsolutePath().toString());
         // no PASSWORD_FILE_PROPERTY_NAME and no AUTHENTICATOR_CLASS_NAME
