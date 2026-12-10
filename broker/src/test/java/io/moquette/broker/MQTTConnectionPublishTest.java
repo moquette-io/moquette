@@ -56,7 +56,7 @@ import java.util.concurrent.TimeUnit;
 
 import static io.moquette.BrokerConstants.DISABLED_TOPIC_ALIAS;
 import static io.moquette.BrokerConstants.NO_BUFFER_FLUSH;
-import io.moquette.metrics.MetricsManager;
+
 import io.moquette.metrics.MetricsProvider;
 import io.moquette.metrics.MetricsProviderNull;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -87,7 +87,7 @@ public class MQTTConnectionPublishTest {
         forwardedPublishes = new LinkedBlockingQueue<>();
 
         BrokerConfiguration config = new BrokerConfiguration(true, false, true,
-            false, NO_BUFFER_FLUSH, BrokerConstants.INFLIGHT_WINDOW_SIZE, DEFAULT_TOPIC_ALIAS_MAXIMUM);
+                NO_BUFFER_FLUSH, BrokerConstants.INFLIGHT_WINDOW_SIZE, DEFAULT_TOPIC_ALIAS_MAXIMUM);
 
         scheduler = Executors.newScheduledThreadPool(1);
 
@@ -254,7 +254,7 @@ public class MQTTConnectionPublishTest {
     public void givenTopicAliasDisabledWhenPublishContainingTopicAliasIsReceivedThenConnectionIsDropped() {
         // create a configuration with topic alias disabled
         BrokerConfiguration config = new BrokerConfiguration(true, false, true,
-            false, NO_BUFFER_FLUSH, BrokerConstants.INFLIGHT_WINDOW_SIZE,
+                NO_BUFFER_FLUSH, BrokerConstants.INFLIGHT_WINDOW_SIZE,
             DISABLED_TOPIC_ALIAS);
         // Overwrite the existing connection with new with topic alias disabled
         createMQTTConnection(config);

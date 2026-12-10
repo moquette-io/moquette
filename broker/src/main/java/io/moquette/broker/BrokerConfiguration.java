@@ -26,7 +26,6 @@ class BrokerConfiguration {
     private final boolean allowAnonymous;
     private final boolean peerCertificateAsUsername;
     private final boolean allowZeroByteClientId;
-    private final boolean reauthorizeSubscriptionsOnConnect;
     private final boolean checkRetainSource;
     private final int bufferFlushMillis;
     private final int topicAliasMaximum;
@@ -38,7 +37,6 @@ class BrokerConfiguration {
         allowAnonymous = props.boolProp(BrokerConstants.ALLOW_ANONYMOUS_PROPERTY_NAME, true);
         peerCertificateAsUsername = props.boolProp(IConfig.PEER_CERTIFICATE_AS_USERNAME, false);
         allowZeroByteClientId = props.boolProp(BrokerConstants.ALLOW_ZERO_BYTE_CLIENT_ID_PROPERTY_NAME, false);
-        reauthorizeSubscriptionsOnConnect = props.boolProp(BrokerConstants.REAUTHORIZE_SUBSCRIPTIONS_ON_CONNECT, false);
         checkRetainSource = props.boolProp(IConfig.CHECK_RETAIN_SOURCE_PROPERTY_NAME, true);
 
         // BUFFER_FLUSH_MS_PROPERTY_NAME has precedence over the deprecated IMMEDIATE_BUFFER_FLUSH_PROPERTY_NAME
@@ -82,33 +80,32 @@ class BrokerConfiguration {
 
     // test method
     public BrokerConfiguration(boolean allowAnonymous, boolean allowZeroByteClientId,
-                               boolean reauthorizeSubscriptionsOnConnect, int bufferFlushMillis) {
+                               int bufferFlushMillis) {
         this(allowAnonymous, false, allowZeroByteClientId,
-            reauthorizeSubscriptionsOnConnect, bufferFlushMillis);
+            bufferFlushMillis);
     }
 
     // test method
     public BrokerConfiguration(boolean allowAnonymous, boolean peerCertificateAsUsername, boolean allowZeroByteClientId,
-                               boolean reauthorizeSubscriptionsOnConnect, int bufferFlushMillis) {
-        this(allowAnonymous, peerCertificateAsUsername, allowZeroByteClientId, reauthorizeSubscriptionsOnConnect,
+                               int bufferFlushMillis) {
+        this(allowAnonymous, peerCertificateAsUsername, allowZeroByteClientId,
             bufferFlushMillis, BrokerConstants.INFLIGHT_WINDOW_SIZE);
     }
 
     // test method
     public BrokerConfiguration(boolean allowAnonymous, boolean peerCertificateAsUsername, boolean allowZeroByteClientId,
-                               boolean reauthorizeSubscriptionsOnConnect, int bufferFlushMillis, int receiveMaximum) {
-        this(allowAnonymous, peerCertificateAsUsername, allowZeroByteClientId, reauthorizeSubscriptionsOnConnect,
+                               int bufferFlushMillis, int receiveMaximum) {
+        this(allowAnonymous, peerCertificateAsUsername, allowZeroByteClientId,
             bufferFlushMillis, receiveMaximum, BrokerConstants.DISABLED_TOPIC_ALIAS);
     }
 
     // test method
     public BrokerConfiguration(boolean allowAnonymous, boolean peerCertificateAsUsername, boolean allowZeroByteClientId,
-                               boolean reauthorizeSubscriptionsOnConnect, int bufferFlushMillis, int receiveMaximum,
+                               int bufferFlushMillis, int receiveMaximum,
                                int topicAliasMaximum) {
         this.allowAnonymous = allowAnonymous;
         this.peerCertificateAsUsername = peerCertificateAsUsername;
         this.allowZeroByteClientId = allowZeroByteClientId;
-        this.reauthorizeSubscriptionsOnConnect = reauthorizeSubscriptionsOnConnect;
         this.checkRetainSource = true;
         this.bufferFlushMillis = bufferFlushMillis;
         this.receiveMaximum = receiveMaximum;
@@ -125,10 +122,6 @@ class BrokerConfiguration {
 
     public boolean isAllowZeroByteClientId() {
         return allowZeroByteClientId;
-    }
-
-    public boolean isReauthorizeSubscriptionsOnConnect() {
-        return reauthorizeSubscriptionsOnConnect;
     }
 
     public boolean isCheckRetainSource() {

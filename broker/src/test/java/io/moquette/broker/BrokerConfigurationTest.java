@@ -33,7 +33,6 @@ public class BrokerConfigurationTest {
         BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
         assertTrue(brokerConfiguration.isAllowAnonymous());
         assertFalse(brokerConfiguration.isAllowZeroByteClientId());
-        assertFalse(brokerConfiguration.isReauthorizeSubscriptionsOnConnect());
         assertEquals(IMMEDIATE_BUFFER_FLUSH, brokerConfiguration.getBufferFlushMillis(), "Immediate flush by default");
         assertFalse(brokerConfiguration.isPeerCertificateAsUsername());
     }
@@ -46,7 +45,6 @@ public class BrokerConfigurationTest {
         BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
         assertFalse(brokerConfiguration.isAllowAnonymous());
         assertFalse(brokerConfiguration.isAllowZeroByteClientId());
-        assertFalse(brokerConfiguration.isReauthorizeSubscriptionsOnConnect());
         assertEquals(IMMEDIATE_BUFFER_FLUSH, brokerConfiguration.getBufferFlushMillis(), "Immediate flush by default");
         assertFalse(brokerConfiguration.isPeerCertificateAsUsername());
     }
@@ -59,23 +57,20 @@ public class BrokerConfigurationTest {
         BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
         assertTrue(brokerConfiguration.isAllowAnonymous());
         assertTrue(brokerConfiguration.isAllowZeroByteClientId());
-        assertFalse(brokerConfiguration.isReauthorizeSubscriptionsOnConnect());
         assertEquals(IMMEDIATE_BUFFER_FLUSH, brokerConfiguration.getBufferFlushMillis(), "Immediate flush by default");
         assertFalse(brokerConfiguration.isPeerCertificateAsUsername());
     }
 
-    @Test
-    public void configureReauthorizeSubscriptionsOnConnect() {
-        Properties properties = new Properties();
-        properties.put(BrokerConstants.REAUTHORIZE_SUBSCRIPTIONS_ON_CONNECT, "true");
-        MemoryConfig config = new MemoryConfig(properties);
-        BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
-        assertTrue(brokerConfiguration.isAllowAnonymous());
-        assertFalse(brokerConfiguration.isAllowZeroByteClientId());
-        assertTrue(brokerConfiguration.isReauthorizeSubscriptionsOnConnect());
-        assertEquals(IMMEDIATE_BUFFER_FLUSH, brokerConfiguration.getBufferFlushMillis(), "Immediate flush by default");
-        assertFalse(brokerConfiguration.isPeerCertificateAsUsername());
-    }
+//    @Test
+//    public void configureReauthorizeSubscriptionsOnConnect() {
+//        Properties properties = new Properties();
+//        MemoryConfig config = new MemoryConfig(properties);
+//        BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
+//        assertTrue(brokerConfiguration.isAllowAnonymous());
+//        assertFalse(brokerConfiguration.isAllowZeroByteClientId());
+//        assertEquals(IMMEDIATE_BUFFER_FLUSH, brokerConfiguration.getBufferFlushMillis(), "Immediate flush by default");
+//        assertFalse(brokerConfiguration.isPeerCertificateAsUsername());
+//    }
 
     @Test
     public void configureImmediateBufferFlush() {
@@ -85,7 +80,6 @@ public class BrokerConfigurationTest {
         BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
         assertTrue(brokerConfiguration.isAllowAnonymous());
         assertFalse(brokerConfiguration.isAllowZeroByteClientId());
-        assertFalse(brokerConfiguration.isReauthorizeSubscriptionsOnConnect());
         assertEquals(IMMEDIATE_BUFFER_FLUSH, brokerConfiguration.getBufferFlushMillis(), "No immediate flush by default");
         assertFalse(brokerConfiguration.isPeerCertificateAsUsername());
     }
@@ -98,7 +92,6 @@ public class BrokerConfigurationTest {
         BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
         assertTrue(brokerConfiguration.isAllowAnonymous());
         assertFalse(brokerConfiguration.isAllowZeroByteClientId());
-        assertFalse(brokerConfiguration.isReauthorizeSubscriptionsOnConnect());
         assertEquals(IMMEDIATE_BUFFER_FLUSH, brokerConfiguration.getBufferFlushMillis(), "No immediate flush by default");
         assertTrue(brokerConfiguration.isPeerCertificateAsUsername());
     }
