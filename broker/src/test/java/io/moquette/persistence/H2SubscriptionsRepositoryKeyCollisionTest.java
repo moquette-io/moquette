@@ -64,4 +64,20 @@ class H2SubscriptionsRepositoryKeyCollisionTest extends H2BaseTest {
 
         assertThat(sut.listAllSubscriptions()).containsExactly(victim);
     }
+
+    @Test
+    public void legacySubscriptionsAreMigratedToNewKeyFormat() {
+        // write using the legacy map, then reopen the repository
+        sut.addNewSubscription(victim);
+        mvStore.removeMap("subscriptions_by_client_and_filter");
+        org.h2.mvstore.MVMap<String, Subscription> legacy = mvStore.openMap("subscriptions",
+            new org.h2.mvstore.MVMap.Builder<String, Subscription>().valueType(
+                new H2SubscriptionsRepository.SubscriptionValueType()));
+        legacy.put("home/sensors-temp-alice", victim);
+
+        H2SubscriptionsRepository reopened = new H2SubscriptionsRepository(mvStore);
+
+        assertThat(reopened.listAllSubscriptions()).containsExactly(victim);
+        assertThat(mvStore.hasMap("subscriptions")).isFalse();
+    }
 }
