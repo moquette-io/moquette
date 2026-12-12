@@ -104,7 +104,7 @@ public final class Subscription implements Serializable, Comparable<Subscription
      * @return true if the client topic is different from the internal topic.
      */
     public boolean isTopicRewritten() {
-        return topicFilterRewritten.equals(topicFilterClient);
+        return !topicFilterRewritten.equals(topicFilterClient);
     }
 
     public boolean qosLessThan(Subscription sub) {
