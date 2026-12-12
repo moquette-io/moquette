@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] Updated H2 subscription storage to avoid potential clashes of client and topic filter. (#TODO)
    [breaking] Removed 'reauthorize_subscriptions_on_connect' constants 31c6965dd449ad738d3e7b76c9a04f5901f5ee61
    [fix] Recreate Session's subscriptions when rehydrating from storage. (#1038)
    [fix] Add `check_retain_source` to recheck ACL rules on retained messages publish. (#1036)
