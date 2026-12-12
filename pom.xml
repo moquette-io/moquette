@@ -4,12 +4,12 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <!--<netty.version>4.1.12.Final</netty.version>-->
-        <source.version>1.8</source.version>
-        <target.version>1.8</target.version>
+        <source.version>21</source.version>
+        <target.version>21</target.version>
         <junit.version>5.7.0</junit.version>
         <slf4j.version>1.7.36</slf4j.version>
-        <maven.compiler.source>8</maven.compiler.source>
-        <maven.compiler.target>8</maven.compiler.target>
+        <maven.compiler.source>21</maven.compiler.source>
+        <maven.compiler.target>21</maven.compiler.target>
     </properties>
 
     <groupId>io.moquette</groupId>

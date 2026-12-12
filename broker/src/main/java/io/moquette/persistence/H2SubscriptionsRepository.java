@@ -31,16 +31,21 @@ import java.util.Set;
 public class H2SubscriptionsRepository implements ISubscriptionsRepository {
 
     private static final Logger LOG = LoggerFactory.getLogger(H2SubscriptionsRepository.class);
-    private static final String SUBSCRIPTIONS_MAP = "subscriptions";
+    // legacy map, keyed by the ambiguous string "<topicFilter>-<clientId>", migrated at startup
+    private static final String LEGACY_SUBSCRIPTIONS_MAP = "subscriptions";
+    private static final String SUBSCRIPTIONS_MAP = "subscriptions_by_client_and_filter";
     private static final String SHARED_SUBSCRIPTIONS_MAP = "shared_subscriptions";
     private final MVStore mvStore;
     private final MVMap.Builder<Utils.Couple<ShareName, Topic>, SubscriptionOptionAndId> submapBuilder;
 
-    private MVMap<String, Subscription> subscriptions;
+    // (clientId, topic filter) -> subscription
+    private MVMap<Utils.Couple<String, String>, Subscription> subscriptions;
     // clientId -> shared subscription map name
     private MVMap<String, String> sharedSubscriptions;
-    private final MVMap.Builder<String, Subscription> subscriptionBuilder = new MVMap.Builder<String, Subscription>()
-        .valueType(new SubscriptionValueType());
+    private final MVMap.Builder<Utils.Couple<String, String>, Subscription> subscriptionBuilder =
+        new MVMap.Builder<Utils.Couple<String, String>, Subscription>()
+            .keyType(new ClientIdTopicKeyType())
+            .valueType(new SubscriptionValueType());
 
     H2SubscriptionsRepository(MVStore mvStore) {
         this.mvStore = mvStore;
@@ -51,6 +56,28 @@ public class H2SubscriptionsRepository implements ISubscriptionsRepository {
 
         this.subscriptions = mvStore.openMap(SUBSCRIPTIONS_MAP, subscriptionBuilder);
         sharedSubscriptions = mvStore.openMap(SHARED_SUBSCRIPTIONS_MAP);
+        migrateLegacySubscriptions();
+    }
+
+    /**
+     * Moves the subscriptions stored with the legacy key "<topicFilter>-<clientId>" to the new map.
+     * The key is rebuilt from the stored value, so no information is derived from the ambiguous legacy key.
+     */
+    private void migrateLegacySubscriptions() {
+        if (!mvStore.hasMap(LEGACY_SUBSCRIPTIONS_MAP)) {
+            return;
+        }
+        MVMap<String, Subscription> legacy = mvStore.openMap(LEGACY_SUBSCRIPTIONS_MAP,
+            new MVMap.Builder<String, Subscription>().valueType(new SubscriptionValueType()));
+        for (Subscription sub : legacy.values()) {
+            subscriptions.put(keyOf(sub), sub);
+        }
+        LOG.info("Migrated {} subscriptions from legacy store map", legacy.size());
+        mvStore.removeMap(legacy);
+    }
+
+    private static Utils.Couple<String, String> keyOf(Subscription subscription) {
+        return Utils.Couple.of(subscription.getClientId(), subscription.getTopicFilter().toString());
     }
 
     @Override
@@ -58,9 +85,9 @@ public class H2SubscriptionsRepository implements ISubscriptionsRepository {
         LOG.debug("Retrieving existing subscriptions");
 
         Set<Subscription> results = new HashSet<>();
-        Cursor<String, Subscription> mapCursor = subscriptions.cursor(null);
+        Cursor<Utils.Couple<String, String>, Subscription> mapCursor = subscriptions.cursor(null);
         while (mapCursor.hasNext()) {
-            String subscriptionStr = mapCursor.next();
+            mapCursor.next();
             results.add(mapCursor.getValue());
         }
         LOG.debug("Loaded {} subscriptions", results.size());
@@ -69,12 +96,12 @@ public class H2SubscriptionsRepository implements ISubscriptionsRepository {
 
     @Override
     public void addNewSubscription(Subscription subscription) {
-        subscriptions.put(subscription.getTopicFilter() + "-" + subscription.getClientId(), subscription);
+        subscriptions.put(keyOf(subscription), subscription);
     }
 
     @Override
     public void removeSubscription(String topicFilter, String clientID) {
-        subscriptions.remove(topicFilter + "-" + clientID);
+        subscriptions.remove(Utils.Couple.of(clientID, topicFilter));
     }
 
     @Override
@@ -182,6 +209,41 @@ public class H2SubscriptionsRepository implements ISubscriptionsRepository {
 
     private static String computeShareSubscriptionSubMap(String sessionId) {
         return SHARED_SUBSCRIPTIONS_MAP + "_" + sessionId;
+    }
+
+    static final class ClientIdTopicKeyType extends BasicDataType<Utils.Couple<String, String>> {
+
+        private static final Comparator<Utils.Couple<String, String>> COMPARATOR =
+            Comparator.<Utils.Couple<String, String>, String>comparing(c -> c.v1).thenComparing(c -> c.v2);
+
+        @Override
+        public int compare(Utils.Couple<String, String> a, Utils.Couple<String, String> b) {
+            return COMPARATOR.compare(a, b);
+        }
+
+        @Override
+        public int getMemory(Utils.Couple<String, String> key) {
+            return StringDataType.INSTANCE.getMemory(key.v1) + StringDataType.INSTANCE.getMemory(key.v2);
+        }
+
+        @Override
+        public void write(WriteBuffer buff, Utils.Couple<String, String> key) {
+            StringDataType.INSTANCE.write(buff, key.v1);
+            StringDataType.INSTANCE.write(buff, key.v2);
+        }
+
+        @Override
+        public Utils.Couple<String, String> read(ByteBuffer buff) {
+            String clientId = StringDataType.INSTANCE.read(buff);
+            String topicFilter = StringDataType.INSTANCE.read(buff);
+            return Utils.Couple.of(clientId, topicFilter);
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public Utils.Couple<String, String>[] createStorage(int size) {
+            return new Utils.Couple[size];
+        }
     }
 
     static final class CoupleValueType extends BasicDataType<Utils.Couple<ShareName, Topic>> {
@@ -295,7 +357,7 @@ public class H2SubscriptionsRepository implements ISubscriptionsRepository {
     }
 
 
-    private static final class SubscriptionValueType extends BasicDataType<Subscription> {
+    static final class SubscriptionValueType extends BasicDataType<Subscription> {
 
         @Override
         public int getMemory(Subscription sub) {
