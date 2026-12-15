@@ -121,14 +121,14 @@ public class AuthorizationsCollector implements IAuthorizatorPolicy {
 
         // A pattern rule (e.g. "pattern read sensor/%c/#") is substituted with the client id / username
         // and the result is used as the FILTER side of topic.match(). An identity carrying the MQTT
-        // wildcards '+' or '#' can't be safely substituted: it broadens the filter to topics the operator
+        // wildcards '+' or '#', or the level separator '/', can't be safely substituted: it broadens the filter to topics the operator
         // never intended (client id "+" turns "sensor/%c/#" into "sensor/+/#", granting cross-tenant
         // access), and a "#" identity yields an invalid filter that threw an NPE in Topic.match(). Fail
         // closed for such identities: skip the pattern branch and warn.
         if (isNotEmpty(client) || isNotEmpty(username)) {
-            if (hasTopicWildcard(client) || hasTopicWildcard(username)) {
+            if (hasUnsafeIdentityChar(client) || hasUnsafeIdentityChar(username)) {
                 LOG.warn("Skipping pattern ACL matching: the client id or username contains MQTT topic " +
-                    "wildcards ('+' or '#') and can't be safely substituted into a pattern filter " +
+                    "wildcards ('+' or '#') or the level separator ('/') and can't be safely substituted into a pattern filter " +
                     "(client: {}, username: {})", client, username);
             } else {
                 // A missing identity (an anonymous client has a null username) must not reach
@@ -173,10 +173,10 @@ public class AuthorizationsCollector implements IAuthorizatorPolicy {
         return client != null && !client.isEmpty();
     }
 
-    // True if the identity contains an MQTT topic wildcard ('+' or '#'), which must never be substituted
-    // into a pattern ACL rule that is subsequently wildcard-matched.
-    private static boolean hasTopicWildcard(String identity) {
-        return identity != null && (identity.indexOf('+') >= 0 || identity.indexOf('#') >= 0);
+    // True if the identity contains an MQTT topic wildcard ('+' or '#') or the topic level separator ('/'),
+    // which must never be substituted into a pattern ACL rule that is subsequently wildcard-matched.
+    private static boolean hasUnsafeIdentityChar(String identity) {
+        return identity != null && (identity.indexOf('+') >= 0 || identity.indexOf('#') >= 0 || identity.indexOf('/') >= 0);
     }
 
     public boolean isEmpty() {
