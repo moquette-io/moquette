@@ -202,4 +202,35 @@ public class AuthorizationsCollectorTest {
         assertDoesNotThrow(() -> authorizator.canRead(new Topic("/weather/rome/data"), null, "anemometer1"));
         assertFalse(authorizator.canRead(new Topic("/weather/rome/data"), null, "anemometer1"));
     }
+
+    @Test
+    public void givenPatternACLWhenClientIDContainsTopicSeparatorThenMustNotBeMatched() throws ParseException {
+        // GHSA-5cxq-4r6c-gpxq: with "dev/%c/#" and client id "victim01/x" the filter becomes
+        // "dev/victim01/x/#", which also matches dev/victim01/x inside tenant victim01's subtree.
+        authorizator.parse("pattern readwrite dev/%c/#");
+
+        // Control: a legitimate client reaches only its own subtree.
+        assertTrue(authorizator.canRead(new Topic("dev/mallory-5/x"), "mallory", "mallory-5"));
+        assertTrue(authorizator.canWrite(new Topic("dev/mallory-5/x"), "mallory", "mallory-5"));
+        assertFalse(authorizator.canRead(new Topic("dev/victim01/x"), "mallory", "mallory-5"));
+
+        // Bypass attempt with a '/' in the client id.
+        assertFalse(authorizator.canRead(new Topic("dev/victim01/x"), "mallory", "victim01/x"));
+        assertFalse(authorizator.canWrite(new Topic("dev/victim01/x"), "mallory", "victim01/x"));
+        assertFalse(authorizator.canRead(new Topic("dev/victim01/x/y"), "mallory", "victim01/x"));
+        assertFalse(authorizator.canWrite(new Topic("dev/victim01/x/y"), "mallory", "victim01/x"));
+    }
+
+    @Test
+    public void givenPatternACLWhenUsernameContainsTopicSeparatorThenMustNotBeMatched() throws ParseException {
+        authorizator.parse("pattern readwrite own/%u/#");
+
+        // Control.
+        assertTrue(authorizator.canRead(new Topic("own/mallory/x"), "mallory", "c1"));
+        assertTrue(authorizator.canWrite(new Topic("own/mallory/x"), "mallory", "c1"));
+
+        // Bypass attempt with a '/' in the username.
+        assertFalse(authorizator.canRead(new Topic("own/victim02/x"), "victim02/x", "c1"));
+        assertFalse(authorizator.canWrite(new Topic("own/victim02/x"), "victim02/x", "c1"));
+    }
 }
