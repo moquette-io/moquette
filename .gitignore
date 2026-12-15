@@ -49,3 +49,6 @@ maven-metadata.xml
 /.gradle/
 /bin/
 /metrics_prometheus/nbproject/
+
+#Project specific paths
+broker/data/
