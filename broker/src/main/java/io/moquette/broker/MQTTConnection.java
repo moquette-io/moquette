@@ -972,13 +972,13 @@ final class MQTTConnection {
         });
     }
 
-    void sendUnsubAckMessage(List<String> topics, String clientID, int messageID) {
+    void sendUnsubAckMessage(List<String> topics, String clientID, int messageID, List<Short> reasonCodes) {
         MqttFixedHeader fixedHeader = new MqttFixedHeader(MqttMessageType.UNSUBACK, false, AT_MOST_ONCE,
             false, 0);
         final MqttUnsubAckMessage ackMessage;
         if (isProtocolVersion5()) {
             // adds the unsubscribe reason codes in the payload
-            MqttUnsubAckPayload payload = new MqttUnsubAckPayload(MqttReasonCodes.UnsubAck.SUCCESS.byteValue());
+            MqttUnsubAckPayload payload = new MqttUnsubAckPayload(reasonCodes);
             ackMessage = new MqttUnsubAckMessage(fixedHeader, from(messageID), payload);
         } else {
             ackMessage = new MqttUnsubAckMessage(fixedHeader, from(messageID));

@@ -634,11 +634,15 @@ class PostOffice {
     public void unsubscribe(List<String> topics, MQTTConnection mqttConnection, int messageId) {
         final String clientID = mqttConnection.getClientId();
         final Session session = sessionRegistry.retrieve(clientID);
+        final List<Short> reasonCodes = new ArrayList<>(topics.size());
         if (session == null) {
             // Session is already destroyed.
             // Just ack the client
             LOG.warn("Session not found when unsubscribing {}", clientID);
-            mqttConnection.sendUnsubAckMessage(topics, clientID, messageId);
+            for (int i = 0; i < topics.size(); i++) {
+                reasonCodes.add((short) MqttReasonCodes.UnsubAck.NO_SUBSCRIPTION_EXISTED.byteValue());
+            }
+            mqttConnection.sendUnsubAckMessage(topics, clientID, messageId, reasonCodes);
             return;
         }
         for (String t : topics) {
@@ -655,6 +659,7 @@ class PostOffice {
             Subscription subscription = session.getSubscription(topic);
             if (subscription == null) {
                 LOG.debug("Client {} has no subscription on {}", clientID, t);
+                reasonCodes.add((short) MqttReasonCodes.UnsubAck.NO_SUBSCRIPTION_EXISTED.byteValue());
                 continue;
             }
             if (subscription.hasShareName()) {
@@ -667,10 +672,11 @@ class PostOffice {
 
             String username = NettyUtils.userName(mqttConnection.channel);
             interceptor.notifyTopicUnsubscribed(subscription, username);
+            reasonCodes.add((short) MqttReasonCodes.UnsubAck.SUCCESS.byteValue());
         }
 
         // ack the client
-        mqttConnection.sendUnsubAckMessage(topics, clientID, messageId);
+        mqttConnection.sendUnsubAckMessage(topics, clientID, messageId, reasonCodes);
     }
 
     CompletableFuture<Void> receivedPublishQos0(MQTTConnection connection, String username, String clientID, MqttPublishMessage msg,
