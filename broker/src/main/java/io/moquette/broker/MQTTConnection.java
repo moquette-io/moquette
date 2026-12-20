@@ -81,6 +81,9 @@ final class MQTTConnection {
     private final PostOffice postOffice;
     private final int topicAliasMaximum;
     private volatile boolean connected;
+    // set when the connection must be dropped (e.g. second CONNECT protocol violation);
+    // any further pipelined packet on the channel is discarded instead of processed
+    private volatile boolean terminated;
     private final AtomicInteger lastPacketId = new AtomicInteger(0);
     private Session bindedSession;
     private int protocolVersion;
@@ -129,6 +132,10 @@ final class MQTTConnection {
 
     void handleMessage(MqttMessage msg) {
         MqttMessageType messageType = msg.fixedHeader().messageType();
+        if (terminated) {
+            LOG.debug("Dropping {} received on a terminated connection", messageType);
+            return;
+        }
         LOG.debug("Received MQTT message, type: {}", messageType);
         switch (messageType) {
             case CONNECT:
@@ -358,6 +365,12 @@ final class MQTTConnection {
         if (connected) {
             // processing a CONNECT on an already connected channel
             //[MQTT-3.1.0-2] a second CONNECT is a protocol violation
+            // Mark terminated before closing so packets pipelined in the same read
+            // batch (e.g. a PUBLISH right after the second CONNECT) are dropped
+            // instead of being delivered while the channel close is in flight.
+            terminated = true;
+            connected = false;
+            connectionStatus = ConnectionStatus.DISCONNECTED;
             if (isMqtt3xProtocol(msg)) {
                 channel.close().addListener(CLOSE_ON_FAILURE);
             } else {

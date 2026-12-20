@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] Drop packets pipelined after a second CONNECT instead of delivering them before the channel closes. (#1052)
    [fix] Reject '/' in client id and username when substituting pattern ACL rules, to avoid cross-tenant access. (#1043)
    [deps] Updated Netty to 4.1.142 (#1040)
    [fix] Fix an inverted condition in topic rewriter. (#1041)
