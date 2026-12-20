@@ -233,4 +233,20 @@ public class AuthorizationsCollectorTest {
         assertFalse(authorizator.canRead(new Topic("own/victim02/x"), "victim02/x", "c1"));
         assertFalse(authorizator.canWrite(new Topic("own/victim02/x"), "victim02/x", "c1"));
     }
+
+    @Test
+    public void givenTopicLineAfterPatternLineThenItIsInTheGlobalBucketNotThePatternOne() throws ParseException {
+        // GHSA-h8qv-g97g-q8qc: there is no way to go back to the global scope after a "user" or "pattern" line,
+        // so a "topic" line following a "pattern" line is expected to be a global rule, not a pattern one.
+        authorizator.parse("pattern read /weather/italy/%c");
+        authorizator.parse("topic read /weather/windspeed");
+
+        // Control: the pattern rule is substituted with the client id.
+        assertTrue(authorizator.canRead(new Topic("/weather/italy/c1"), "bob", "c1"));
+        assertFalse(authorizator.canRead(new Topic("/weather/italy/c2"), "bob", "c1"));
+
+        // Global rules apply to every identity, pattern rules are skipped for identities containing wildcards.
+        assertTrue(authorizator.canRead(new Topic("/weather/windspeed"), "bob", "c1"));
+        assertTrue(authorizator.canRead(new Topic("/weather/windspeed"), "bob", "+"));
+    }
 }
