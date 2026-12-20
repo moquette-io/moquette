@@ -37,7 +37,6 @@ public class AuthorizationsCollector implements IAuthorizatorPolicy {
     private List<Authorization> m_patternAuthorizations = new ArrayList<>();
     private Map<String, List<Authorization>> m_userAuthorizations = new HashMap<>();
     private boolean m_parsingUsersSpecificSection;
-    private boolean m_parsingPatternSpecificSection;
     private String m_currentUser = "";
     private boolean containsUserSection = false;
 
@@ -55,14 +54,18 @@ public class AuthorizationsCollector implements IAuthorizatorPolicy {
             // skip it's a user
             return;
         }
-        if (m_parsingUsersSpecificSection) {
+        if (isPatternLine(line)) {
+            m_patternAuthorizations.add(acl);
+        } else if (m_parsingUsersSpecificSection) {
             m_userAuthorizations.putIfAbsent(m_currentUser, new ArrayList<>());
             m_userAuthorizations.get(m_currentUser).add(acl);
-        } else if (m_parsingPatternSpecificSection) {
-            m_patternAuthorizations.add(acl);
         } else {
             m_globalAuthorizations.add(acl);
         }
+    }
+
+    private static boolean isPatternLine(String line) {
+        return line.split("\\s+")[0].equalsIgnoreCase("pattern");
     }
 
     protected Authorization parseAuthLine(String line) throws ParseException {
@@ -75,12 +78,11 @@ public class AuthorizationsCollector implements IAuthorizatorPolicy {
                 containsUserSection = true;
                 m_parsingUsersSpecificSection = true;
                 m_currentUser = tokens[1];
-                m_parsingPatternSpecificSection = false;
                 return null;
             case "pattern":
                 m_parsingUsersSpecificSection = false;
+                // a pattern line ends the user section: following topic lines are global rules
                 m_currentUser = "";
-                m_parsingPatternSpecificSection = true;
                 return createAuthorization(line, tokens);
             default:
                 throw new ParseException(String.format("invalid line definition found %s", line), 1);

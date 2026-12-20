@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] Topic ACLs rules after a pattern rule must follow in the global rules set. (#1059)
    [fix] Reject '/' in client id and username when substituting pattern ACL rules, to avoid cross-tenant access. (#1043)
    [deps] Updated Netty to 4.1.142 (#1040)
    [fix] Fix an inverted condition in topic rewriter. (#1041)
