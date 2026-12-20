@@ -37,6 +37,7 @@ import io.netty.handler.codec.mqtt.MqttPublishVariableHeader;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttReasonCodeAndPropertiesVariableHeader;
 import io.netty.handler.codec.mqtt.MqttReasonCodes;
+import io.netty.handler.codec.mqtt.MqttSubscribeMessage;
 import io.netty.handler.codec.mqtt.MqttVersion;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
@@ -169,6 +170,72 @@ public class MQTTConnectionPublishTest {
 
         // Verify
         assertFalse(channel.isOpen(), "Connection should be closed by the broker");
+    }
+
+    @Test
+    public void publishPipelinedWithConnectIsForwarded() throws InterruptedException {
+        // A channel without a preset client id attribute, as in production:
+        // the attribute is set while processing CONNECT, and a PUBLISH that
+        // arrives in the same write as CONNECT is handled before the session
+        // loop runs the CONNECT command. It must be routed behind CONNECT
+        // instead of being dropped because the client id is not known yet.
+        // (#1051)
+        BrokerConfiguration config = new BrokerConfiguration(true, false, true,
+                NO_BUFFER_FLUSH, BrokerConstants.INFLIGHT_WINDOW_SIZE, DEFAULT_TOPIC_ALIAS_MAXIMUM);
+        EmbeddedChannel pipelinedChannel = new EmbeddedChannel();
+        MQTTConnection connection = createMQTTConnection(config, pipelinedChannel);
+
+        PostOffice.RouteResult connectResult =
+            connection.processConnect(ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID));
+        assertTrue(connectResult.isSuccess());
+
+        // no waiting for CONNACK or session binding: the pipelined PUBLISH
+        MqttPublishMessage publish = MqttMessageBuilders.publish()
+            .topicName("pipelined/topic")
+            .qos(MqttQoS.AT_MOST_ONCE)
+            .payload(payload)
+            .build();
+        PostOffice.RouteResult pubResult = connection.processPublish(publish);
+
+        assertNotNull(pubResult);
+        assertTrue(pubResult.isSuccess(),
+            "PUBLISH pipelined with CONNECT must be routed, not dropped");
+        MqttPublishMessage forwarded = forwardedPublishes.poll(2, TimeUnit.SECONDS);
+        assertNotNull(forwarded, "Pipelined publish must be forwarded once the session is bound");
+        assertEquals("pipelined/topic", forwarded.variableHeader().topicName());
+    }
+
+    @Test
+    public void subscribePipelinedWithConnectIsAcked() {
+        // Same pipelining as above, for SUBSCRIBE: it must queue behind
+        // CONNECT instead of dropping the connection as not yet connected.
+        // (#1051)
+        BrokerConfiguration config = new BrokerConfiguration(true, false, true,
+                NO_BUFFER_FLUSH, BrokerConstants.INFLIGHT_WINDOW_SIZE, DEFAULT_TOPIC_ALIAS_MAXIMUM);
+        EmbeddedChannel pipelinedChannel = new EmbeddedChannel();
+        MQTTConnection connection = createMQTTConnection(config, pipelinedChannel);
+
+        PostOffice.RouteResult connectResult =
+            connection.processConnect(ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID));
+        assertTrue(connectResult.isSuccess());
+
+        MqttSubscribeMessage subscribe = MqttMessageBuilders.subscribe()
+            .messageId(1)
+            .addSubscription(MqttQoS.AT_LEAST_ONCE, "pipelined/#")
+            .build();
+        PostOffice.RouteResult subResult = connection.processSubscribe(subscribe);
+
+        assertNotNull(subResult);
+        assertTrue(subResult.isSuccess());
+        assertTrue(pipelinedChannel.isOpen(),
+            "SUBSCRIBE pipelined with CONNECT must not drop the connection");
+        Awaitility.await()
+            .atMost(Duration.ofSeconds(2))
+            .until(() -> pipelinedChannel.outboundMessages().size() >= 2);
+        MqttMessage connAck = pipelinedChannel.readOutbound();
+        assertEquals(MqttMessageType.CONNACK, connAck.fixedHeader().messageType());
+        MqttMessage subAck = pipelinedChannel.readOutbound();
+        assertEquals(MqttMessageType.SUBACK, subAck.fixedHeader().messageType());
     }
 
     @Test
