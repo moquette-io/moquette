@@ -13,7 +13,12 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Properties;
@@ -21,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -110,6 +116,92 @@ public class DoubleConnectOnSameChannelTest {
         Awaitility.await("Channel must be closed after CONNACK [MQTT-3.1.0-2]")
             .atMost(2, TimeUnit.SECONDS)
             .until(lowLevelClient::isConnectionLost);
+    }
+
+
+    // [MQTT-3.1.0-2] a PUBLISH pipelined in the same write as a second CONNECT must not be delivered
+    @Test
+    public void givenConnectedClientWhenSecondConnectAndPublishArePipelinedThenPublishIsNotDelivered()
+        throws Exception {
+        Client subscriber = new Client("127.0.0.1");
+        try {
+            subscriber.sendMessage(buildConnect311("subscriber"));
+            assertNotNull(subscriber.receiveNextMessage(Duration.ofSeconds(2)));
+            subscriber.subscribe("pipelined/topic", MqttQoS.AT_MOST_ONCE);
+
+            try (Socket socket = new Socket("127.0.0.1", 1883)) {
+                socket.setSoTimeout(2000);
+                OutputStream out = socket.getOutputStream();
+                InputStream in = socket.getInputStream();
+                out.write(connectPacket("publisher"));
+                out.flush();
+                byte[] connAck = in.readNBytes(4);
+                assertEquals(4, connAck.length, "First CONNECT must receive a CONNACK");
+
+                // second CONNECT and a PUBLISH in a single write
+                ByteArrayOutputStream pipelined = new ByteArrayOutputStream();
+                pipelined.write(connectPacket("publisher2"));
+                pipelined.write(publishPacket("pipelined/topic", "must-not-arrive"));
+                out.write(pipelined.toByteArray());
+                out.flush();
+
+                assertNull(subscriber.receiveNextMessage(Duration.ofMillis(800)),
+                    "PUBLISH sent after a second CONNECT must not be delivered");
+            }
+
+            // control: the subscription itself works
+            subscriber.publish(MqttMessageBuilders.publish()
+                .topicName("pipelined/topic")
+                .payload(io.netty.buffer.Unpooled.wrappedBuffer("control".getBytes(StandardCharsets.UTF_8)))
+                .qos(MqttQoS.AT_MOST_ONCE)
+                .build());
+            MqttMessage control = subscriber.receiveNextMessage(Duration.ofSeconds(2));
+            assertNotNull(control, "Control publish must be delivered");
+            assertEquals(MqttMessageType.PUBLISH, control.fixedHeader().messageType());
+        } finally {
+            subscriber.shutdownConnection();
+        }
+    }
+
+    private static byte[] connectPacket(String clientId) throws IOException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        writeUtf8(body, "MQTT");
+        body.write(4); // MQTT 3.1.1
+        body.write(0x02); // clean session
+        body.write(0);
+        body.write(60); // keep alive
+        writeUtf8(body, clientId);
+        return packet(0x10, body.toByteArray());
+    }
+
+    private static byte[] publishPacket(String topic, String payload) throws IOException {
+        ByteArrayOutputStream body = new ByteArrayOutputStream();
+        writeUtf8(body, topic);
+        body.write(payload.getBytes(StandardCharsets.UTF_8));
+        return packet(0x30, body.toByteArray());
+    }
+
+    private static void writeUtf8(ByteArrayOutputStream out, String value) throws IOException {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        out.write(bytes.length >> 8);
+        out.write(bytes.length);
+        out.write(bytes);
+    }
+
+    private static byte[] packet(int header, byte[] body) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(header);
+        int length = body.length;
+        do {
+            int digit = length % 128;
+            length /= 128;
+            if (length > 0) {
+                digit |= 0x80;
+            }
+            out.write(digit);
+        } while (length > 0);
+        out.write(body);
+        return out.toByteArray();
     }
 
     private static MqttConnectMessage buildConnect311(String clientId) {

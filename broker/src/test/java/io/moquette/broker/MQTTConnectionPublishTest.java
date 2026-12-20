@@ -171,6 +171,34 @@ public class MQTTConnectionPublishTest {
         assertFalse(channel.isOpen(), "Connection should be closed by the broker");
     }
 
+    // [MQTT-3.1.0-2] a PUBLISH pipelined after a second CONNECT must not be forwarded (#1052)
+    @Test
+    public void givenSecondConnectWhenPublishIsPipelinedAfterItThenPublishIsNotForwarded()
+        throws InterruptedException {
+        MqttConnectMessage connect = MqttMessageBuilders.connect()
+            .clientId(FAKE_CLIENT_ID)
+            .cleanSession(true)
+            .build();
+        sut.handleMessage(connect);
+        Awaitility.await().atMost(Duration.ofSeconds(2)).until(sut::isConnected);
+        channel.readOutbound(); // CONNACK
+
+        // second CONNECT and a PUBLISH arriving back-to-back on the same channel
+        sut.handleMessage(MqttMessageBuilders.connect()
+            .clientId("second")
+            .cleanSession(true)
+            .build());
+        sut.handleMessage(MqttMessageBuilders.publish()
+            .topicName("pipelined/topic")
+            .qos(MqttQoS.AT_MOST_ONCE)
+            .payload(Unpooled.copiedBuffer("must-not-arrive".getBytes(UTF_8)))
+            .build());
+
+        assertFalse(sut.isConnected(), "Second CONNECT must mark the connection as disconnected");
+        assertTrue(forwardedPublishes.poll(500, TimeUnit.MILLISECONDS) == null,
+            "PUBLISH sent after a second CONNECT must not be forwarded");
+    }
+
     @Test
     public void givenPublishMessageWithInvalidTopicAliasThenConnectionDisconnects() {
         connectMqtt5AndVerifyAck(sut);
