@@ -452,6 +452,15 @@ final class MQTTConnection {
 
         receivedQuota = createQuota(brokerConfig.receiveMaximum());
 
+        // Publish the client id on the channel before queueing the CONNECT
+        // command on the session loop. Packets pipelined with CONNECT in the
+        // same write (e.g. a PUBLISH or SUBSCRIBE right after CONNECT) are
+        // handled on the Netty thread before executeConnect runs; without the
+        // client id they cannot be routed to the session loop and were
+        // silently dropped. With it, they queue behind the CONNECT command
+        // on the same session loop and run once the session is bound. (#1051)
+        NettyUtils.clientID(channel, clientId);
+
         final String sessionId = clientId;
         return postOffice.routeCommand(clientId, "CONN", () -> {
             checkMatchSessionLoop(sessionId);
@@ -915,7 +924,13 @@ final class MQTTConnection {
 
     PostOffice.RouteResult processSubscribe(MqttSubscribeMessage msg) {
         final String clientID = NettyUtils.clientID(channel);
-        if (!connected) {
+        // A SUBSCRIBE pipelined with CONNECT arrives while the CONNECT command
+        // is still queued on the session loop, so `connected` is not set yet.
+        // Queue it behind CONNECT instead of dropping the connection; the
+        // queued command re-checks that the session is bound before acting.
+        boolean connectInFlight = connectionStatus == ConnectionStatus.AUTHENTICATED
+            || connectionStatus == ConnectionStatus.CONNECTED;
+        if (!connected && !connectInFlight) {
             LOG.warn("SUBSCRIBE received on already closed connection");
             dropConnection();
             return PostOffice.RouteResult.success(clientID, CompletableFuture.completedFuture(null));
@@ -1245,7 +1260,9 @@ final class MQTTConnection {
         if (channel.isWritable()) {
             LOG.debug("Channel is again writable");
             postOffice.routeCommand(getClientId(), "writabilityChanged", () -> {
-                bindedSession.writabilityChanged();
+                if (bindedSession != null) {
+                    bindedSession.writabilityChanged();
+                }
                 return null;
             });
         }
@@ -1335,7 +1352,9 @@ final class MQTTConnection {
 
     private void queueDrainQueueCommand() {
         postOffice.routeCommand(getClientId(), "flushQueues", () -> {
-            bindedSession.flushAllQueuedMessages();
+            if (bindedSession != null) {
+                bindedSession.flushAllQueuedMessages();
+            }
             return null;
         });
     }
