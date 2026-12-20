@@ -310,8 +310,11 @@ public class SessionRegistry {
             oldSession.closeImmediately();
         }
 
-        if (newIsClean) {
-            // case 2, reopening existing session but with a clean session
+        if (newIsClean || oldSession.expireImmediately()) {
+            // case 2, reopening existing session but with a clean session, or the existing
+            // session has no stored state to resume (e.g. a clean session taken over while
+            // still connected): MQTT-3.1.2-6 forbids reusing its state and MQTT-3.2.2-3
+            // requires Session Present = 0, so discard it and create a new session
             purgeSessionState(oldSession);
             // publish new session
             final Session newSession = createNewSession(msg, clientId);
@@ -323,7 +326,7 @@ public class SessionRegistry {
             }
 
             LOG.trace("case 2, oldSession with same CId {} disconnected", clientId);
-            creationResult = new SessionCreationResult(newSession, CreationModeEnum.CREATED_CLEAN_NEW, true);
+            creationResult = new SessionCreationResult(newSession, CreationModeEnum.CREATED_CLEAN_NEW, newIsClean);
         } else {
             final boolean connecting = oldSession.assignState(SessionStatus.DISCONNECTED, SessionStatus.CONNECTING);
             if (!connecting) {

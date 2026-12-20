@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] Session Present is no longer set to 1 when a non-clean connect takes over a clean session, and the clean session state is discarded instead of being reopened. (#1050)
    [fix] Reject '/' in client id and username when substituting pattern ACL rules, to avoid cross-tenant access. (#1043)
    [deps] Updated Netty to 4.1.142 (#1040)
    [fix] Fix an inverted condition in topic rewriter. (#1041)

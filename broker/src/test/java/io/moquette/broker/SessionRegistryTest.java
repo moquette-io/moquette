@@ -321,6 +321,34 @@ public class SessionRegistryTest {
             .until(sessionsList(), Matchers.not(Matchers.empty()));
     }
 
+
+    @Test
+    public void takeoverOfCleanSessionByNonCleanConnectDoesNotReportSessionPresent() {
+        // first connect with a clean session (MQTT-3.1.2-6: its state must not be reused)
+        MqttConnectMessage cleanMsg = connMsg.clientId(FAKE_CLIENT_ID)
+                                            .protocolVersion(MqttVersion.MQTT_3_1_1)
+                                            .cleanSession(true)
+                                            .build();
+        final SessionRegistry.SessionCreationResult first = sut.createOrReopenSession(cleanMsg, FAKE_CLIENT_ID, "User");
+        first.session.completeConnection();
+        first.session.disconnect();
+
+        // Exercise: a non-clean connect takes over the same clientId
+        MqttConnectMessage nonCleanMsg = MqttMessageBuilders.connect()
+            .clientId(FAKE_CLIENT_ID)
+            .protocolVersion(MqttVersion.MQTT_3_1_1)
+            .cleanSession(false)
+            .build();
+        final SessionRegistry.SessionCreationResult result = sut.createOrReopenSession(nonCleanMsg, FAKE_CLIENT_ID, "User");
+
+        // Verify: no stored session state, so CONNACK Session Present must be 0
+        // (MQTT-3.2.2-3) and the clean session is not reopened
+        assertFalse(result.alreadyStored, "Clean session state must not be reported as stored");
+        assertEquals(SessionRegistry.CreationModeEnum.CREATED_CLEAN_NEW, result.mode);
+        assertTrue(result.session != first.session, "A new session must be created instead of reopening the clean one");
+        assertFalse(result.session.isClean());
+    }
+
     protected Callable<Collection<ISessionsRepository.SessionData>> sessionsList() {
         return () -> sessionRepository.list();
     }
