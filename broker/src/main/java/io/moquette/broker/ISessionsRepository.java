@@ -170,45 +170,57 @@ public interface ISessionsRepository {
         private final String responseTopic;
         private final byte[] correlationData;
         private final Map<String, String> userProperties;
+        private final Integer payloadFormatIndicator;
         private final boolean empty;
 
         private WillOptions(Duration messageExpiry, String contentType, String responseTopic, byte[] correlationData,
-                            Map<String, String> userProperties, boolean empty) {
+                            Map<String, String> userProperties, Integer payloadFormatIndicator, boolean empty) {
             this.messageExpiry = messageExpiry;
             this.contentType = contentType;
             this.responseTopic = responseTopic;
             this.correlationData = correlationData;
             this.userProperties = userProperties;
+            this.payloadFormatIndicator = payloadFormatIndicator;
             this.empty = empty;
         }
 
         public static WillOptions empty() {
-            return new WillOptions(null, null, null, null, null, true);
+            return new WillOptions(null, null, null, null, null, null, true);
         }
 
         public WillOptions withMessageExpiry(Duration interval) {
             Objects.requireNonNull(interval, "A valid interval duration must be provided");
-            return new WillOptions(interval, this.contentType, this.responseTopic, this.correlationData, this.userProperties, true);
+            return new WillOptions(
+                interval, this.contentType, this.responseTopic, this.correlationData, this.userProperties,
+                this.payloadFormatIndicator, true);
         }
 
         public WillOptions withContentType(String contentType) {
             Objects.requireNonNull(contentType, "A valid contentType string must be provided");
-            return new WillOptions(this.messageExpiry, contentType, this.responseTopic, this.correlationData, this.userProperties, true);
+            return new WillOptions(
+                this.messageExpiry, contentType, this.responseTopic, this.correlationData, this.userProperties,
+                this.payloadFormatIndicator, true);
         }
 
         public WillOptions withResponseTopic(String responseTopic) {
             Objects.requireNonNull(responseTopic, "A valid responseTopic string must be provided");
-            return new WillOptions(this.messageExpiry, this.contentType, responseTopic, this.correlationData, this.userProperties, true);
+            return new WillOptions(
+                this.messageExpiry, this.contentType, responseTopic, this.correlationData, this.userProperties,
+                this.payloadFormatIndicator, true);
         }
 
         public WillOptions withCorrelationData(byte[] correlationData) {
             Objects.requireNonNull(correlationData, "A valid correlationData string must be provided");
-            return new WillOptions(this.messageExpiry, this.contentType, this.responseTopic, correlationData, this.userProperties, true);
+            return new WillOptions(
+                this.messageExpiry, this.contentType, this.responseTopic, correlationData, this.userProperties,
+                this.payloadFormatIndicator, true);
         }
 
         public WillOptions withUserProperties(Map<String, String> properties) {
             Objects.requireNonNull(properties, "A valid properties Map must be provided");
-            return new WillOptions(this.messageExpiry, this.contentType, this.responseTopic, this.correlationData, properties, true);
+            return new WillOptions(
+                this.messageExpiry, this.contentType, this.responseTopic, this.correlationData, properties,
+                this.payloadFormatIndicator, true);
         }
 
         public Optional<Duration> messageExpiry() {
@@ -225,6 +237,17 @@ public interface ISessionsRepository {
 
         public Optional<byte[]> correlationData() {
             return Optional.ofNullable(this.correlationData);
+        }
+
+        public WillOptions withPayloadFormatIndicator(Integer payloadFormatIndicator) {
+            Objects.requireNonNull(payloadFormatIndicator, "A valid payloadFormatIndicator must be provided");
+            return new WillOptions(
+                this.messageExpiry, this.contentType, this.responseTopic, this.correlationData,
+                this.userProperties, payloadFormatIndicator, true);
+        }
+
+        public Optional<Integer> payloadFormatIndicator() {
+            return Optional.ofNullable(this.payloadFormatIndicator);
         }
 
         public Optional<Map<String, String>> userProperties() {

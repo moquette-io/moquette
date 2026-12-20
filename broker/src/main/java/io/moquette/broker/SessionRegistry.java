@@ -478,6 +478,12 @@ public class SessionRegistry {
             options = options.withCorrelationData(correlationDataProperty.value());
         }
 
+        MqttProperties.MqttProperty<Integer> payloadFormatIndicatorProperty =
+            willProperties.getProperty(MqttProperties.MqttPropertyType.PAYLOAD_FORMAT_INDICATOR.value());
+        if (payloadFormatIndicatorProperty != null) {
+            options = options.withPayloadFormatIndicator(payloadFormatIndicatorProperty.value());
+        }
+
         List<? extends MqttProperties.MqttProperty> userProperties = willProperties.getProperties(MqttProperties.MqttPropertyType.USER_PROPERTY.value());
         if (userProperties != null && !userProperties.isEmpty()) {
             Map<String, String> props = new HashMap<>(userProperties.size());
