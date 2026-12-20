@@ -1,4 +1,7 @@
 Version 0.19-SNAPSHOT
+   [fix] A PUBLISH or SUBSCRIBE pipelined with CONNECT in the same write is no longer dropped
+         (or the connection closed) because the client id was only published on the channel
+         once the CONNECT command ran on the session loop. (#1051)
    [fix] Reject '/' in client id and username when substituting pattern ACL rules, to avoid cross-tenant access. (#1043)
    [deps] Updated Netty to 4.1.142 (#1040)
    [fix] Fix an inverted condition in topic rewriter. (#1041)
