@@ -340,11 +340,9 @@ class PostOffice {
             .qos(will.qos)
             .payload(Unpooled.copiedBuffer(will.payload));
 
-        if (will.properties.userProperties().isPresent()) {
-            Map<String, String> willUserProperties = will.properties.userProperties().get();
-            if (!willUserProperties.isEmpty()) {
-                publishBuilder.properties(copyWillUserProperties(willUserProperties));
-            }
+        MqttProperties willPublishProperties = copyWillProperties(will.properties);
+        if (!willPublishProperties.listAll().isEmpty()) {
+            publishBuilder.properties(willPublishProperties);
         }
         MqttPublishMessage willPublishMessage = publishBuilder.build();
         if (!authorizator.canWrite(Topic.asTopic(will.topic), will.userName, will.clientId)) {
@@ -354,13 +352,25 @@ class PostOffice {
         publish2Subscribers(will.clientId, messageExpiryInstant, willPublishMessage);
     }
 
-    private static MqttProperties copyWillUserProperties(Map<String, String> willUserProperties) {
-        MqttProperties.UserProperties userProperties = new MqttProperties.UserProperties();
-        for (Map.Entry<String, String> userProperty : willUserProperties.entrySet()) {
-            userProperties.add(userProperty.getKey(), userProperty.getValue());
-        }
+    private static MqttProperties copyWillProperties(ISessionsRepository.WillOptions willOptions) {
         final MqttProperties willProperties = new MqttProperties();
-        willProperties.add(userProperties);
+        willOptions.payloadFormatIndicator().ifPresent(payloadFormatIndicator -> willProperties.add(
+            new MqttProperties.IntegerProperty(MqttPropertyType.PAYLOAD_FORMAT_INDICATOR.value(), payloadFormatIndicator)));
+        willOptions.contentType().ifPresent(contentType -> willProperties.add(
+            new MqttProperties.StringProperty(MqttPropertyType.CONTENT_TYPE.value(), contentType)));
+        willOptions.responseTopic().ifPresent(responseTopic -> willProperties.add(
+            new MqttProperties.StringProperty(MqttPropertyType.RESPONSE_TOPIC.value(), responseTopic)));
+        willOptions.correlationData().ifPresent(correlationData -> willProperties.add(
+            new MqttProperties.BinaryProperty(MqttPropertyType.CORRELATION_DATA.value(), correlationData)));
+        willOptions.userProperties().ifPresent(willUserProperties -> {
+            if (!willUserProperties.isEmpty()) {
+                MqttProperties.UserProperties userProperties = new MqttProperties.UserProperties();
+                for (Map.Entry<String, String> userProperty : willUserProperties.entrySet()) {
+                    userProperties.add(userProperty.getKey(), userProperty.getValue());
+                }
+                willProperties.add(userProperties);
+            }
+        });
         return willProperties;
     }
 

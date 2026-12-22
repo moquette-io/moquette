@@ -10,6 +10,7 @@ import com.hivemq.client.mqtt.mqtt5.message.connect.connack.Mqtt5ConnAck;
 import com.hivemq.client.mqtt.mqtt5.message.connect.connack.Mqtt5ConnAckReasonCode;
 import com.hivemq.client.mqtt.mqtt5.message.disconnect.Mqtt5Disconnect;
 import com.hivemq.client.mqtt.mqtt5.message.disconnect.Mqtt5DisconnectReasonCode;
+import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PayloadFormatIndicator;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5Publish;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5PublishResult;
 import com.hivemq.client.mqtt.mqtt5.message.publish.Mqtt5WillPublishBuilder;
@@ -221,6 +222,36 @@ class ConnectTest extends AbstractServerIntegrationTest {
                 assertEquals(messageExpiry, expiry);
 
                 UserPropertiesTest.verifyContainUserProperty(message, "content-type", "text/plain");
+            });
+    }
+
+    @Test
+    public void givenWillPropertiesSetDuringConnectionWhenWillPublishIsTriggeredThenApplicationPropertiesAreSent()
+            throws InterruptedException {
+        Mqtt5ConnectBuilder connectBuilder = defaultWillBuilder(1)
+            .payloadFormatIndicator(Mqtt5PayloadFormatIndicator.UTF_8)
+            .contentType("text/plain")
+            .responseTopic("/will_response")
+            .correlationData("correlation-id".getBytes(StandardCharsets.UTF_8))
+            .applyWillPublish();
+
+        final Mqtt5BlockingClient clientWithWill =
+            createAndConnectWithBuilder("simple_client", connectBuilder);
+
+        final Mqtt5BlockingClient testamentSubscriber = createAndConnectClientListeningToTestament();
+
+        // schedule a bad disconnect
+        scheduleDisconnectWithErrorCode(clientWithWill, Duration.ofMillis(500));
+
+        TestUtils.verifyPublishedMessage(testamentSubscriber, 10,
+            (Mqtt5Publish message) -> {
+                verifyPayloadInUTF8(message, "Goodbye");
+                assertEquals(Optional.of(Mqtt5PayloadFormatIndicator.UTF_8), message.getPayloadFormatIndicator());
+                assertEquals(Optional.of("text/plain"), message.getContentType());
+                assertEquals(Optional.of("/will_response"), message.getResponseTopic().map(Object::toString));
+                assertTrue(message.getCorrelationData().isPresent());
+                assertEquals("correlation-id",
+                    StandardCharsets.UTF_8.decode(message.getCorrelationData().get()).toString());
             });
     }
 

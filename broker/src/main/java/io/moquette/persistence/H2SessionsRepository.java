@@ -239,6 +239,7 @@ class H2SessionsRepository implements ISessionsRepository {
         private static final byte RESPONSE_TOPIC_FLAG = CONTENT_TYPE_FLAG << 1;
         private static final byte CORRELATION_DATA_FLAG = RESPONSE_TOPIC_FLAG << 1;
         private static final byte USER_PROPERTIES_FLAG = CORRELATION_DATA_FLAG << 1;
+        private static final byte PAYLOAD_FORMAT_INDICATOR_FLAG = USER_PROPERTIES_FLAG << 1;
         private final DurationDataValueType durationDataValueType = new DurationDataValueType();
         private final StringDataType stringDataType = StringDataType.INSTANCE;
         private final ByteArrayDataType byteArrayDataType = ByteArrayDataType.INSTANCE;
@@ -262,6 +263,9 @@ class H2SessionsRepository implements ISessionsRepository {
             }
             if (willOptions.userProperties().isPresent()) {
                 size += userPropertiesDataValueType.getMemory(willOptions.userProperties().get());
+            }
+            if (willOptions.payloadFormatIndicator().isPresent()) {
+                size += 1;
             }
             return size;
         }
@@ -290,6 +294,9 @@ class H2SessionsRepository implements ISessionsRepository {
             if (willOptions.userProperties().isPresent()) {
                 optionBitmask = (byte) (optionBitmask | USER_PROPERTIES_FLAG);
             }
+            if (willOptions.payloadFormatIndicator().isPresent()) {
+                optionBitmask = (byte) (optionBitmask | PAYLOAD_FORMAT_INDICATOR_FLAG);
+            }
             writeBuffer.put(optionBitmask);
 
             willOptions.messageExpiry().ifPresent(expiry -> durationDataValueType.write(writeBuffer, expiry));
@@ -297,6 +304,7 @@ class H2SessionsRepository implements ISessionsRepository {
             willOptions.responseTopic().ifPresent(responseTopic -> stringDataType.write(writeBuffer, responseTopic));
             willOptions.correlationData().ifPresent(correlationData -> byteArrayDataType.write(writeBuffer, correlationData));
             willOptions.userProperties().ifPresent(userProps -> userPropertiesDataValueType.write(writeBuffer, userProps));
+            willOptions.payloadFormatIndicator().ifPresent(indicator -> writeBuffer.put(indicator.byteValue()));
         }
 
         @Override
@@ -320,6 +328,9 @@ class H2SessionsRepository implements ISessionsRepository {
             }
             if ((header & USER_PROPERTIES_FLAG) > 0) {
                 options = options.withUserProperties(userPropertiesDataValueType.read(byteBuffer));
+            }
+            if ((header & PAYLOAD_FORMAT_INDICATOR_FLAG) > 0) {
+                options = options.withPayloadFormatIndicator((int) byteBuffer.get());
             }
             return options;
         }
