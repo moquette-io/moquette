@@ -20,6 +20,7 @@ import io.moquette.persistence.EnqueuedMessageValueType;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
+import io.moquette.broker.subscriptions.Subscription;
 import io.moquette.broker.security.IAuthenticator;
 import io.moquette.broker.subscriptions.Topic;
 import io.moquette.persistence.MemorySubscriptionsRepository;
@@ -30,6 +31,7 @@ import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.mqtt.MqttConnectMessage;
 import io.netty.handler.codec.mqtt.MqttMessageBuilders;
 import io.netty.handler.codec.mqtt.MqttQoS;
+import io.netty.handler.codec.mqtt.MqttSubscriptionOption;
 import io.netty.handler.codec.mqtt.MqttVersion;
 import org.awaitility.Awaitility;
 import org.h2.mvstore.MVMap;
@@ -88,6 +90,7 @@ public class SessionRegistryTest {
     private final Clock pointInTimeFixedClock = Clock.fixed(Instant.parse("2023-03-26T18:09:30.00Z"), ZoneId.of("Europe/Rome"));
     protected ForwardableClock slidingClock = new ForwardableClock(pointInTimeFixedClock);
     protected ISessionsRepository sessionRepository;
+    private ISubscriptionsDirectory subscriptions;
 
     @BeforeEach
     public void setUp() {
@@ -112,7 +115,7 @@ public class SessionRegistryTest {
         IAuthenticator mockAuthenticator = new MockAuthenticator(singleton(FAKE_CLIENT_ID),
                                                                  singletonMap(TEST_USER, TEST_PWD));
 
-        ISubscriptionsDirectory subscriptions = new CTrieSubscriptionDirectory();
+        subscriptions = new CTrieSubscriptionDirectory();
         ISubscriptionsRepository subscriptionsRepository = new MemorySubscriptionsRepository();
         subscriptions.init(subscriptionsRepository);
         queueRepository = new MemoryQueueRepository();
@@ -284,6 +287,40 @@ public class SessionRegistryTest {
             .await()
             .atMost(3 * SessionRegistry.EXPIRED_SESSION_CLEANER_TASK_INTERVAL.toMillis(), TimeUnit.MILLISECONDS)
             .until(sessionsList(), Matchers.empty());
+    }
+
+    @Test
+    public void givenSessionWithSubscriptionWhenSessionExpiresThenSubscriptionIsRemovedFromDirectory() {
+        LOG.info("givenSessionWithSubscriptionWhenSessionExpiresThenSubscriptionIsRemovedFromDirectory");
+        final String clientId = "client_to_be_removed";
+        final SessionRegistry.SessionCreationResult res = sut.createOrReopenSession(connMsg.cleanSession(false).build(), clientId, "User");
+        assertEquals(SessionRegistry.CreationModeEnum.CREATED_CLEAN_NEW, res.mode, "Not clean session must be created");
+        res.session.completeConnection();
+
+        // subscribe the session to a topic
+        final Topic topic = new Topic("a/secret");
+        final Subscription subscription = new Subscription(clientId, topic, MqttSubscriptionOption.onlyFromQos(MqttQoS.AT_MOST_ONCE));
+        subscriptions.add(subscription);
+        res.session.addSubscription(subscription);
+        assertEquals(1, subscriptions.matchWithoutQosSharpening(topic).size(), "Subscription must be present in directory");
+
+        // disconnect, so that it's tracked for expiration
+        sut.connectionClosed(res.session);
+
+        // move time forward over the expiration
+        slidingClock.forward(Duration.ofSeconds(GLOBAL_SESSION_EXPIRY_SECONDS).plusSeconds(10));
+
+        Awaitility
+            .await()
+            .atMost(3 * SessionRegistry.EXPIRED_SESSION_CLEANER_TASK_INTERVAL.toMillis(), TimeUnit.MILLISECONDS)
+            .until(sessionsList(), Matchers.empty());
+        assertNull(sut.retrieve(clientId), "Expired session must be removed from the pool");
+
+        // Verify the subscription of the expired session is not anymore in the directory
+        assertTrue(subscriptions.matchWithoutQosSharpening(topic).isEmpty(),
+            "Subscriptions of an expired session must be removed from the subscriptions directory");
+        assertTrue(subscriptions.clientSubscriptions(clientId).isEmpty(),
+            "No subscriptions must be left for the expired session's client id");
     }
 
     @Test
