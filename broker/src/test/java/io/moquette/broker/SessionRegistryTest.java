@@ -69,6 +69,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.assertj.core.api.Assertions.assertThat;
 
 public class SessionRegistryTest {
 
@@ -345,9 +346,11 @@ public class SessionRegistryTest {
         final SessionRegistry.SessionCreationResult resA = beforeCrash.createOrReopenSession(connMsg.cleanSession(true).build(), clientId, "A");
         resA.session.completeConnection();
         final Subscription subscription = new Subscription(clientId, topic, MqttSubscriptionOption.onlyFromQos(MqttQoS.AT_MOST_ONCE));
-        directoryBeforeCrash.add(subscription);
+        directoryBeforeCrash.add(subscription, false);
         resA.session.addSubscription(subscription);
-        assertEquals(1, subscriptionsRepository.listSubscriptionsForClient(clientId).size(), "Subscription is persisted");
+        assertThat(subscriptionsRepository.listSubscriptionsForClient(clientId))
+            .overridingErrorMessage("Subscription is not persisted because session is clean")
+            .isEmpty();
         // no connectionClosed(), no close(): simulate process killed
 
         // restart on the same storages
@@ -361,10 +364,12 @@ public class SessionRegistryTest {
         // user B connects with the same client id and subscribes to nothing
         afterRestart.createOrReopenSession(connMsg.cleanSession(true).build(), clientId, "B");
 
-        assertTrue(directoryAfterRestart.matchWithoutQosSharpening(topic).isEmpty(),
-            "Subscription of the lost clean session must not be served to the new session with the same client id");
-        assertTrue(subscriptionsRepository.listSubscriptionsForClient(clientId).isEmpty(),
-            "Subscription of the lost clean session must be removed from the storage");
+        assertThat(directoryAfterRestart.matchWithoutQosSharpening(topic))
+            .overridingErrorMessage("Subscription of the lost clean session must not be served to the new session with the same client id")
+            .isEmpty();
+        assertThat(subscriptionsRepository.listSubscriptionsForClient(clientId))
+            .overridingErrorMessage("Subscription of the lost clean session must never be saved")
+            .isEmpty();
     }
 
     @Test

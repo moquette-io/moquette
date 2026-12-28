@@ -30,7 +30,11 @@ public interface ISubscriptionsDirectory {
 
     List<Subscription> matchQosSharpening(Topic topic);
 
-    boolean add(Subscription subscription);
+    default boolean add(Subscription subscription) {
+        return add(subscription, true);
+    }
+
+    boolean add(Subscription sub, boolean persistent);
 
     void addShared(Subscription subscription);
 

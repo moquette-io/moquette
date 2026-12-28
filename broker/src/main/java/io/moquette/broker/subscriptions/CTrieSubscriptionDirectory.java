@@ -114,7 +114,7 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
     }
 
     @Override
-    public boolean add(Subscription sub) {
+    public boolean add(Subscription sub, boolean persistent) {
         requireNonShared(sub, "Adding a shared subscription using the non-shared method.");
         boolean notExistingSubscription;
         try {
@@ -123,7 +123,9 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
             LOG.warn("Failed to add subscription", e);
             return false;
         }
-        subscriptionsRepository.addNewSubscription(sub);
+        if (persistent) {
+            subscriptionsRepository.addNewSubscription(sub);
+        }
         return notExistingSubscription;
     }
 
