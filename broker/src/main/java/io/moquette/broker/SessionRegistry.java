@@ -236,11 +236,18 @@ public class SessionRegistry {
 
     private void removeExpiredSession(ISessionsRepository.SessionData expiredSession) {
         final String expiredAt = expiredSession.expireAt().map(Instant::toString).orElse("UNDEFINED");
-        LOG.debug("Removing session {}, expired on {}", expiredSession.clientId(), expiredAt);
-        remove(expiredSession.clientId());
+        final String clientId = expiredSession.clientId();
+        LOG.debug("Removing session {}, expired on {}", clientId, expiredAt);
+
+        final Session session = pool.get(clientId);
+        if (session == null) {
+            throw new IllegalStateException("session must be in the pool for client: " + clientId);
+        }
+        unsubscribe(session);
+        remove(clientId);
         sessionsRepository.delete(expiredSession);
 
-        subscriptionsDirectory.removeSharedSubscriptionsForClient(expiredSession.clientId());
+        subscriptionsDirectory.removeSharedSubscriptionsForClient(clientId);
     }
 
     private void trackForRemovalOnExpiration(ISessionsRepository.SessionData session) {
