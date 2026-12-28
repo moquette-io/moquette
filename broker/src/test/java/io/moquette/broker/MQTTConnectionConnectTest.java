@@ -36,6 +36,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.cert.Certificate;
@@ -195,6 +196,37 @@ public class MQTTConnectionConnectTest {
         // Verify
         assertEqualsConnAck(CONNECTION_REFUSED_PROTOCOL_ERROR, channel.readOutbound());
         assertFalse(channel.isOpen(), "Connection should be closed by the broker.");
+    }
+
+    @Test
+    public void authenticatorReceivesClientRemoteAddress()
+            throws InterruptedException, ExecutionException {
+        InetSocketAddress remoteAddress = new InetSocketAddress("127.0.0.1", 1883);
+        IAuthenticator addressAwareAuthenticator = mock(IAuthenticator.class);
+        when(addressAwareAuthenticator.checkValid(
+                eq(FAKE_CLIENT_ID), eq(TEST_USER), any(byte[].class), eq(remoteAddress)))
+            .thenReturn(true);
+        EmbeddedChannel addressAwareChannel = new EmbeddedChannel() {
+            @Override
+            public SocketAddress remoteAddress() {
+                return remoteAddress;
+            }
+        };
+        MQTTConnection connection =
+            new MQTTConnection(
+                addressAwareChannel, CONFIG, addressAwareAuthenticator, sessionRegistry, postOffice);
+        MqttConnectMessage msg =
+            connMsg.clientId(FAKE_CLIENT_ID).username(TEST_USER).password(TEST_PWD).build();
+
+        connection.processConnect(msg).completableFuture().get();
+
+        verify(addressAwareAuthenticator)
+            .checkValid(
+                eq(FAKE_CLIENT_ID),
+                eq(TEST_USER),
+                any(byte[].class),
+                eq(remoteAddress));
+        addressAwareChannel.finishAndReleaseAll();
     }
 
     @Test

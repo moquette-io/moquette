@@ -16,10 +16,22 @@
 
 package io.moquette.broker.security;
 
+import java.net.InetSocketAddress;
+
 /**
  * username and password checker
  */
 public interface IAuthenticator {
 
     boolean checkValid(String clientId, String username, byte[] password);
+
+    /**
+     * Checks credentials and provides the connecting client's address when available.
+     *
+     * <p>The default implementation preserves compatibility with existing authenticators.
+     */
+    default boolean checkValid(
+            String clientId, String username, byte[] password, InetSocketAddress remoteAddress) {
+        return checkValid(clientId, username, password);
+    }
 }

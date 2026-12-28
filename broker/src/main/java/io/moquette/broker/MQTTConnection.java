@@ -37,6 +37,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
@@ -767,7 +768,7 @@ final class MQTTConnection {
             }
         }
 
-        if (!authenticator.checkValid(clientId, userName, pwd)) {
+        if (!authenticator.checkValid(clientId, userName, pwd, remoteAddress())) {
             LOG.info("Authenticator has rejected the MQTT credentials CId={}, username={}", clientId, userName);
             return false;
         }
@@ -1322,7 +1323,10 @@ final class MQTTConnection {
     }
 
     InetSocketAddress remoteAddress() {
-        return (InetSocketAddress) channel.remoteAddress();
+        SocketAddress remoteAddress = channel.remoteAddress();
+        return remoteAddress instanceof InetSocketAddress
+                ? (InetSocketAddress) remoteAddress
+                : null;
     }
 
     public void readCompleted() {
