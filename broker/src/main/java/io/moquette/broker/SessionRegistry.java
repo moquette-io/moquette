@@ -241,11 +241,20 @@ public class SessionRegistry {
 
     private void removeExpiredSession(ISessionsRepository.SessionData expiredSession) {
         final String expiredAt = expiredSession.expireAt().map(Instant::toString).orElse("UNDEFINED");
-        LOG.debug("Removing session {}, expired on {}", expiredSession.clientId(), expiredAt);
-        remove(expiredSession.clientId());
+        final String clientId = expiredSession.clientId();
+        LOG.debug("Removing session {}, expired on {}", clientId, expiredAt);
+
+        final Session session = pool.get(clientId);
+        if (session != null) {
+            unsubscribe(session);
+        } else {
+            // the session isn't in the pool, use the subscriptions directory as source of truth
+            unsubscribeAll(subscriptionsDirectory.clientSubscriptions(clientId));
+        }
+        remove(clientId);
         sessionsRepository.delete(expiredSession);
 
-        subscriptionsDirectory.removeSharedSubscriptionsForClient(expiredSession.clientId());
+        subscriptionsDirectory.removeSharedSubscriptionsForClient(clientId);
     }
 
     private void trackForRemovalOnExpiration(ISessionsRepository.SessionData session) {
@@ -371,7 +380,11 @@ public class SessionRegistry {
     }
 
     private void unsubscribe(Session session) {
-        for (Subscription existingSub : session.getSubscriptions()) {
+        unsubscribeAll(session.getSubscriptions());
+    }
+
+    private void unsubscribeAll(Collection<Subscription> subscriptions) {
+        for (Subscription existingSub : subscriptions) {
             if (existingSub.hasShareName()) {
                 subscriptionsDirectory.removeSharedSubscription(existingSub);
             } else {
