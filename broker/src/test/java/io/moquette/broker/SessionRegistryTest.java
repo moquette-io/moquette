@@ -324,6 +324,50 @@ public class SessionRegistryTest {
     }
 
     @Test
+    public void givenCleanSessionWithSubscriptionWhenBrokerCrashesAndRestartsThenSubscriptionDoesNotOutliveTheSession() {
+        LOG.info("givenCleanSessionWithSubscriptionWhenBrokerCrashesAndRestartsThenSubscriptionDoesNotOutliveTheSession");
+        final String clientId = "client_X";
+        final Topic topic = new Topic("a/secret");
+
+        // storages that survive the crash, queues of clean sessions are in memory so they are lost
+        final ISubscriptionsRepository subscriptionsRepository = new MemorySubscriptionsRepository();
+        final ISessionsRepository persistedSessions = memorySessionsRepository();
+        final MetricsProvider mp = new MetricsProviderNull();
+        final MetricsProvider mpAfterRestart = new MetricsProviderNull();
+        final Authorizator permitAll = new Authorizator(new PermitAllAuthorizatorPolicy());
+
+        // user A connects with clean session (expiry 0), subscribes and the broker is killed while A is connected
+        final ISubscriptionsDirectory directoryBeforeCrash = new CTrieSubscriptionDirectory();
+        directoryBeforeCrash.init(subscriptionsRepository);
+        final SessionEventLoopGroup loopsBeforeCrash = new SessionEventLoopGroup(ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, 1024, mp);
+        final SessionRegistry beforeCrash = new SessionRegistry(directoryBeforeCrash, persistedSessions, new MemoryQueueRepository(),
+            permitAll, scheduler, slidingClock, GLOBAL_SESSION_EXPIRY_SECONDS, loopsBeforeCrash, mp);
+        final SessionRegistry.SessionCreationResult resA = beforeCrash.createOrReopenSession(connMsg.cleanSession(true).build(), clientId, "A");
+        resA.session.completeConnection();
+        final Subscription subscription = new Subscription(clientId, topic, MqttSubscriptionOption.onlyFromQos(MqttQoS.AT_MOST_ONCE));
+        directoryBeforeCrash.add(subscription);
+        resA.session.addSubscription(subscription);
+        assertEquals(1, subscriptionsRepository.listSubscriptionsForClient(clientId).size(), "Subscription is persisted");
+        // no connectionClosed(), no close(): simulate process killed
+
+        // restart on the same storages
+        final ISubscriptionsDirectory directoryAfterRestart = new CTrieSubscriptionDirectory();
+        directoryAfterRestart.init(subscriptionsRepository);
+        final SessionEventLoopGroup loopsAfterRestart = new SessionEventLoopGroup(ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, 1024, mpAfterRestart);
+        final SessionRegistry afterRestart = new SessionRegistry(directoryAfterRestart, persistedSessions, new MemoryQueueRepository(),
+            permitAll, scheduler, slidingClock, GLOBAL_SESSION_EXPIRY_SECONDS, loopsAfterRestart, mpAfterRestart);
+        assertNull(afterRestart.retrieve(clientId), "Clean session must not be recreated, its queue was in memory");
+
+        // user B connects with the same client id and subscribes to nothing
+        afterRestart.createOrReopenSession(connMsg.cleanSession(true).build(), clientId, "B");
+
+        assertTrue(directoryAfterRestart.matchWithoutQosSharpening(topic).isEmpty(),
+            "Subscription of the lost clean session must not be served to the new session with the same client id");
+        assertTrue(subscriptionsRepository.listSubscriptionsForClient(clientId).isEmpty(),
+            "Subscription of the lost clean session must be removed from the storage");
+    }
+
+    @Test
     public void givenSessionThatExpiresWhenReopenIsNotAnymoreTrackedForExpiration() throws InterruptedException {
         LOG.info("givenSessionThatExpiresWhenReopenIsNotAnymoreTrackedForExpiration");
         final String clientId = "client_to_be_removed";
