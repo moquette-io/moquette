@@ -1,5 +1,6 @@
 package io.moquette.persistence;
 
+import io.moquette.BrokerConstants;
 import io.moquette.broker.IQueueRepository;
 import io.moquette.broker.SessionMessageQueue;
 import io.moquette.broker.SessionRegistry;
@@ -18,12 +19,18 @@ public class SegmentQueueRepository implements IQueueRepository {
     private static final Logger LOG = LoggerFactory.getLogger(SegmentQueueRepository.class);
 
     private final QueuePool queuePool;
+    private final int capacity;
 
     public SegmentQueueRepository(String path, int pageSize, int segmentSize) throws QueueException {
-        queuePool = QueuePool.loadQueues(Paths.get(path), pageSize, segmentSize);
+        this(Paths.get(path), pageSize, segmentSize);
     }
 
     public SegmentQueueRepository(Path path, int pageSize, int segmentSize) throws QueueException {
+        this(path, pageSize, segmentSize, BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    }
+
+    public SegmentQueueRepository(Path path, int pageSize, int segmentSize, int capacity) throws QueueException {
+        this.capacity = capacity;
         queuePool = QueuePool.loadQueues(path, pageSize, segmentSize);
     }
 
@@ -45,7 +52,7 @@ public class SegmentQueueRepository implements IQueueRepository {
         } catch (QueueException e) {
             throw new RuntimeException(e);
         }
-        return new SegmentPersistentQueue(segmentedQueue);
+        return new SegmentPersistentQueue(segmentedQueue, capacity);
     }
 
     @Override

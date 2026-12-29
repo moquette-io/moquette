@@ -10,7 +10,8 @@ public class InMemoryQueue extends AbstractSessionMessageQueue<SessionRegistry.E
 
     private final MemoryQueueRepository queueRepository;
     private final String queueName;
-    private final AtomicInteger remainingSlots = new AtomicInteger(BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    private final int capacity;
+    private final AtomicInteger remainingSlots;
     private Queue<SessionRegistry.EnqueuedMessage> queue = new ConcurrentLinkedQueue<>();
 
     /**
@@ -20,9 +21,19 @@ public class InMemoryQueue extends AbstractSessionMessageQueue<SessionRegistry.E
         this(null, null);
     }
 
+    InMemoryQueue(int capacity) {
+        this(null, null, capacity);
+    }
+
     public InMemoryQueue(MemoryQueueRepository queueRepository, String queueName) {
+        this(queueRepository, queueName, BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    }
+
+    InMemoryQueue(MemoryQueueRepository queueRepository, String queueName, int capacity) {
         this.queueRepository = queueRepository;
         this.queueName = queueName;
+        this.capacity = capacity;
+        this.remainingSlots = new AtomicInteger(capacity);
     }
 
     @Override
@@ -33,8 +44,9 @@ public class InMemoryQueue extends AbstractSessionMessageQueue<SessionRegistry.E
         if (remaining < 0) {
             // replenish the state and exit
             remainingSlots.incrementAndGet();
+            Utils.release(message, "in memory queue full");
             // Like Java BlockingQueue, throw IllegalStateException if capacity has been reached
-            throw new IllegalStateException("Queue capacity of " + BrokerConstants.MAX_ELEMENT_IN_QUEUE + " has been reached");
+            throw new IllegalStateException("Queue capacity of " + capacity + " has been reached");
         }
         queue.add(message);
     }

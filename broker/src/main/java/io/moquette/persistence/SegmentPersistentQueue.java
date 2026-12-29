@@ -18,11 +18,17 @@ public class SegmentPersistentQueue extends AbstractSessionMessageQueue<SessionR
     private static final Logger LOG = LoggerFactory.getLogger(SegmentPersistentQueue.class);
 
     private final Queue segmentedQueue;
+    private final int capacity;
     private final SegmentedPersistentQueueSerDes serdes = new SegmentedPersistentQueueSerDes();
     private final AtomicInteger storedCounter = new AtomicInteger();
 
     public SegmentPersistentQueue(Queue segmentedQueue) {
+        this(segmentedQueue, BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    }
+
+    SegmentPersistentQueue(Queue segmentedQueue, int capacity) {
         this.segmentedQueue = segmentedQueue;
+        this.capacity = capacity;
         this.storedCounter.set(segmentedQueue.length());
     }
 
@@ -30,9 +36,9 @@ public class SegmentPersistentQueue extends AbstractSessionMessageQueue<SessionR
     public void enqueue(SessionRegistry.EnqueuedMessage message) {
         LOG.debug("Adding message {}", message);
         checkEnqueuePreconditions(message);
-        if (storedCounter.get() >= BrokerConstants.MAX_ELEMENT_IN_QUEUE) {
+        if (storedCounter.get() >= capacity) {
             Utils.release(message, "Segmented queue enqueuing drop the message");
-            throw new IllegalStateException("Queue capacity of " + BrokerConstants.MAX_ELEMENT_IN_QUEUE + " has been reached");
+            throw new IllegalStateException("Queue capacity of " + capacity + " has been reached");
         }
 
         final ByteBuffer payload = serdes.toBytes(message);
