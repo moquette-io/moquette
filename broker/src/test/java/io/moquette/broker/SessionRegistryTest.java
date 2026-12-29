@@ -20,6 +20,7 @@ import io.moquette.persistence.EnqueuedMessageValueType;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
+import io.moquette.broker.subscriptions.ShareName;
 import io.moquette.broker.subscriptions.Subscription;
 import io.moquette.broker.security.IAuthenticator;
 import io.moquette.broker.subscriptions.Topic;
@@ -51,6 +52,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -68,6 +71,7 @@ import static java.util.Collections.singleton;
 import static java.util.Collections.singletonMap;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -349,6 +353,7 @@ public class SessionRegistryTest {
         final Subscription subscription = new Subscription(clientId, topic, MqttSubscriptionOption.onlyFromQos(MqttQoS.AT_MOST_ONCE));
         directoryBeforeCrash.add(subscription, false);
         resA.session.addSubscription(subscription);
+        loopsBeforeCrash.terminate();
         assertThat(subscriptionsRepository.listSubscriptionsForClient(clientId))
             .overridingErrorMessage("Subscription is not persisted because session is clean")
             .isEmpty();
@@ -371,6 +376,7 @@ public class SessionRegistryTest {
         assertThat(subscriptionsRepository.listSubscriptionsForClient(clientId))
             .overridingErrorMessage("Subscription of the lost clean session must never be saved")
             .isEmpty();
+        loopsAfterRestart.terminate();
     }
 
     //1. User A connects with MQTT 5, Clean Start 1 and session expiry 600. A subscribes to a/secret, then disconnects, so the session is only tracked for expiry.
@@ -413,6 +419,7 @@ public class SessionRegistryTest {
         directoryBeforeStop.add(subscription, !resA.session.isClean());
         resA.session.addSubscription(subscription);
         beforeStop.connectionClosed(resA.session);
+        loopsBeforeStop.terminate();
         assertThat(subscriptionsRepository.listSubscriptionsForClient(clientId))
             .overridingErrorMessage("Subscription is not persisted because session is clean")
             .isEmpty();
@@ -437,6 +444,55 @@ public class SessionRegistryTest {
         assertThat(subscriptionsRepository.listSubscriptionsForClient(clientId))
             .overridingErrorMessage("Subscription of the lost Clean Start 1 session must never be saved")
             .isEmpty();
+        loopsAfterRestart.terminate();
+    }
+
+    @Test
+    public void givenOrphanedSubscriptionsStoredBeforeTheFixWhenBrokerStartsThenTheyAreRemoved() {
+        LOG.info("givenOrphanedSubscriptionsStoredBeforeTheFixWhenBrokerStartsThenTheyAreRemoved");
+        final String orphanClientId = "orphan_client";
+        final String recreatedClientId = "recreated_client";
+        final Topic topic = new Topic("a/secret");
+        final MqttSubscriptionOption option = MqttSubscriptionOption.onlyFromQos(MqttQoS.AT_MOST_ONCE);
+
+        // storages as left by a previous version of the broker
+        final ISubscriptionsRepository subscriptionsRepository = new MemorySubscriptionsRepository();
+        // subscriptions (normal and shared) of a client with no session to recreate, because its queue was in memory
+        subscriptionsRepository.addNewSubscription(new Subscription(orphanClientId, topic, option));
+        subscriptionsRepository.addNewSharedSubscription(new Subscription(orphanClientId, new Topic("a/shared"), option, new ShareName("group")));
+        // subscription of a persistent client whose session is recreated at startup
+        subscriptionsRepository.addNewSubscription(new Subscription(recreatedClientId, topic, option));
+
+        final ISessionsRepository persistedSessions = memorySessionsRepository();
+        persistedSessions.saveSession(new ISessionsRepository.SessionData(orphanClientId, MqttVersion.MQTT_5, 600, slidingClock).withExpirationComputed());
+        persistedSessions.saveSession(new ISessionsRepository.SessionData(recreatedClientId, MqttVersion.MQTT_3_1_1, GLOBAL_SESSION_EXPIRY_SECONDS, slidingClock).withExpirationComputed());
+        final IQueueRepository queues = new MemoryQueueRepository();
+        queues.getOrCreateQueue(recreatedClientId);
+
+        // broker startup, in the same order of Server
+        final ISubscriptionsDirectory directory = new CTrieSubscriptionDirectory();
+        directory.init(subscriptionsRepository);
+        final MetricsProvider mp = new MetricsProviderNull();
+        final SessionEventLoopGroup loops = new SessionEventLoopGroup(ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, 1024, mp);
+        final SessionRegistry registry = new SessionRegistry(directory, persistedSessions, queues,
+            new Authorizator(new PermitAllAuthorizatorPolicy()), scheduler, slidingClock, GLOBAL_SESSION_EXPIRY_SECONDS, loops, mp);
+
+        assertNull(registry.retrieve(orphanClientId), "Session without queue is not recreated");
+        assertNotNull(registry.retrieve(recreatedClientId), "Session with queue is recreated");
+
+        assertThat(subscriptionsRepository.listSubscriptionsForClient(orphanClientId))
+            .overridingErrorMessage("Orphaned subscriptions must be removed from the storage at startup")
+            .isEmpty();
+        assertThat(directory.clientSubscriptions(orphanClientId)).isEmpty();
+        assertThat(directory.matchWithoutQosSharpening(topic))
+            .overridingErrorMessage("Only the subscription of the recreated session must be left in the directory")
+            .extracting(Subscription::getClientId)
+            .containsExactly(recreatedClientId);
+        assertThat(subscriptionsRepository.listSubscriptionsForClient(recreatedClientId))
+            .overridingErrorMessage("Subscriptions of a recreated session must be kept")
+            .hasSize(1);
+
+        loops.terminate();
     }
 
     @Test
