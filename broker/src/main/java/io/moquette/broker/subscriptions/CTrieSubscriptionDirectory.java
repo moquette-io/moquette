@@ -23,6 +23,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -114,7 +115,7 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
     }
 
     @Override
-    public boolean add(Subscription sub) {
+    public boolean add(Subscription sub, boolean persistent) {
         requireNonShared(sub, "Adding a shared subscription using the non-shared method.");
         boolean notExistingSubscription;
         try {
@@ -123,7 +124,9 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
             LOG.warn("Failed to add subscription", e);
             return false;
         }
-        subscriptionsRepository.addNewSubscription(sub);
+        if (persistent) {
+            subscriptionsRepository.addNewSubscription(sub);
+        }
         return notExistingSubscription;
     }
 
@@ -161,6 +164,27 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
         if (sharedSubscriptions != null && !sharedSubscriptions.isEmpty()) {
             sharedSubscriptions.remove(subscription);
         }
+    }
+
+    @Override
+    public int removeSubscriptionsOfClientsNotIn(Set<String> clientIdsToKeep) {
+        // copy before removing, the repository could return a view of its storage
+        final List<Subscription> orphans = new ArrayList<>();
+        for (Subscription sub : subscriptionsRepository.listAllSubscriptions()) {
+            if (!clientIdsToKeep.contains(sub.getClientId())) {
+                orphans.add(sub);
+            }
+        }
+        final List<Subscription> sharedOrphans = new ArrayList<>();
+        for (Subscription sub : subscriptionsRepository.listAllSharedSubscription()) {
+            if (!clientIdsToKeep.contains(sub.getClientId())) {
+                sharedOrphans.add(sub);
+            }
+        }
+
+        orphans.forEach(this::removeSubscription);
+        sharedOrphans.forEach(this::removeSharedSubscription);
+        return orphans.size() + sharedOrphans.size();
     }
 
     @Override

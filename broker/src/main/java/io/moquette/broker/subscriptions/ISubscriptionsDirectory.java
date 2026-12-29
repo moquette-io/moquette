@@ -18,6 +18,7 @@ package io.moquette.broker.subscriptions;
 import io.moquette.broker.ISubscriptionsRepository;
 
 import java.util.List;
+import java.util.Set;
 
 /**
  * Contains all topic filters that are used to  match against topic names.
@@ -30,7 +31,11 @@ public interface ISubscriptionsDirectory {
 
     List<Subscription> matchQosSharpening(Topic topic);
 
-    boolean add(Subscription subscription);
+    default boolean add(Subscription subscription) {
+        return add(subscription, true);
+    }
+
+    boolean add(Subscription sub, boolean persistent);
 
     void addShared(Subscription subscription);
 
@@ -59,4 +64,13 @@ public interface ISubscriptionsDirectory {
      * @return all the subscriptions (shared and not) held for the given client.
      * */
     List<Subscription> clientSubscriptions(String clientId);
+
+    /**
+     * Removes, from the directory and from the storage, all the subscriptions (shared and not) owned by
+     * clients that are not in the given set. Used at startup to drop the subscriptions that outlived their session.
+     *
+     * @param clientIdsToKeep The identifiers of the clients whose subscriptions must be kept.
+     * @return the number of removed subscriptions.
+     * */
+    int removeSubscriptionsOfClientsNotIn(Set<String> clientIdsToKeep);
 }

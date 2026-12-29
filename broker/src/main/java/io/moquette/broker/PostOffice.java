@@ -60,7 +60,6 @@ import java.util.stream.Collectors;
 import static io.moquette.broker.Utils.messageId;
 import io.moquette.interception.TopicRewriter;
 import io.moquette.interception.TopicRewriterUnity;
-import io.moquette.metrics.MetricsManager;
 import io.moquette.metrics.MetricsProvider;
 import static io.netty.handler.codec.mqtt.MqttMessageIdVariableHeader.from;
 import static io.netty.handler.codec.mqtt.MqttQoS.AT_MOST_ONCE;
@@ -451,7 +450,7 @@ class PostOffice {
             }).collect(Collectors.toList());
 
         final Set<Subscription> subscriptionToSendRetained = newSubscriptions.stream()
-            .map(this::addSubscriptionReportingNewStatus) // mutating operation of SubscriptionDirectory
+            .map(sub -> addSubscriptionReportingNewStatus(sub, !session.isClean())) // mutating operation of SubscriptionDirectory
             .filter(PostOffice::needToReceiveRetained)
             .map(couple -> couple.v2)
             .collect(Collectors.toSet());
@@ -494,9 +493,9 @@ class PostOffice {
         }
     }
 
-    private Utils.Couple<Boolean, Subscription> addSubscriptionReportingNewStatus(Subscription subscription) {
+    private Utils.Couple<Boolean, Subscription> addSubscriptionReportingNewStatus(Subscription subscription, boolean persistent) {
         final boolean newlyAdded;
-        newlyAdded = subscriptions.add(subscription);
+        newlyAdded = subscriptions.add(subscription, persistent);
         return new Utils.Couple<>(newlyAdded, subscription);
     }
 
