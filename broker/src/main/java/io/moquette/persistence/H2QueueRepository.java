@@ -15,6 +15,7 @@
  */
 package io.moquette.persistence;
 
+import io.moquette.BrokerConstants;
 import io.moquette.broker.IQueueRepository;
 import io.moquette.broker.SessionMessageQueue;
 import io.moquette.broker.SessionRegistry.EnqueuedMessage;
@@ -26,9 +27,15 @@ import java.util.stream.Collectors;
 public class H2QueueRepository implements IQueueRepository {
 
     private MVStore mvStore;
+    private final int capacity;
 
     public H2QueueRepository(MVStore mvStore) {
+        this(mvStore, BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    }
+
+    public H2QueueRepository(MVStore mvStore, int capacity) {
         this.mvStore = mvStore;
+        this.capacity = capacity;
     }
 
     @Override
@@ -46,7 +53,7 @@ public class H2QueueRepository implements IQueueRepository {
 
     @Override
     public SessionMessageQueue<EnqueuedMessage> getOrCreateQueue(String clientId) {
-        return new H2PersistentQueue(mvStore, clientId);
+        return new H2PersistentQueue(mvStore, clientId, capacity);
     }
 
     @Override

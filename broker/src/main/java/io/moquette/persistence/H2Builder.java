@@ -73,6 +73,10 @@ public class H2Builder {
         return new H2QueueRepository(mvStore);
     }
 
+    public IQueueRepository queueRepository(int capacity) {
+        return new H2QueueRepository(mvStore, capacity);
+    }
+
     public IRetainedRepository retainedRepository() {
         return new H2RetainedRepository(mvStore);
     }

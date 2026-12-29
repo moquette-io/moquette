@@ -15,6 +15,7 @@
  */
 package io.moquette.broker;
 
+import io.moquette.BrokerConstants;
 import io.moquette.broker.Session.SessionStatus;
 import io.moquette.broker.scheduler.ScheduledExpirationService;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
@@ -204,6 +205,7 @@ public class SessionRegistry {
     private final ISubscriptionsDirectory subscriptionsDirectory;
     private final ISessionsRepository sessionsRepository;
     private final IQueueRepository queueRepository;
+    private final int messageQueueSize;
     private final Authorizator authorizator;
     private final Clock clock;
     private final MetricsProvider metricsProvider;
@@ -227,9 +229,23 @@ public class SessionRegistry {
                     Clock clock, int globalExpirySeconds,
                     SessionEventLoopGroup loopsGroup,
                     MetricsProvider metricsProvider) {
+        this(subscriptionsDirectory, sessionsRepository, queueRepository, authorizator, scheduler, clock,
+            globalExpirySeconds, loopsGroup, metricsProvider, BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    }
+
+    SessionRegistry(ISubscriptionsDirectory subscriptionsDirectory,
+                    ISessionsRepository sessionsRepository,
+                    IQueueRepository queueRepository,
+                    Authorizator authorizator,
+                    ScheduledExecutorService scheduler,
+                    Clock clock, int globalExpirySeconds,
+                    SessionEventLoopGroup loopsGroup,
+                    MetricsProvider metricsProvider,
+                    int messageQueueSize) {
         this.subscriptionsDirectory = subscriptionsDirectory;
         this.sessionsRepository = sessionsRepository;
         this.queueRepository = queueRepository;
+        this.messageQueueSize = messageQueueSize;
         this.authorizator = authorizator;
         sessionExpirationService = new ScheduledExpirationService<>(clock, this::removeExpiredSession);
         this.clock = clock;
@@ -413,7 +429,7 @@ public class SessionRegistry {
         if (!clean) {
             queue = queueRepository.getOrCreateQueue(clientId);
         } else {
-            queue = new InMemoryQueue();
+            queue = new InMemoryQueue(messageQueueSize);
         }
         final int expiryInterval;
         final MqttVersion mqttVersion = Utils.versionFromConnect(msg);

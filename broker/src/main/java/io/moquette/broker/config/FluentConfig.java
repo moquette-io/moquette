@@ -33,6 +33,7 @@ import static io.moquette.broker.config.IConfig.PERSISTENT_QUEUE_TYPE_PROPERTY_N
 import static io.moquette.broker.config.IConfig.PORT_PROPERTY_NAME;
 import static io.moquette.broker.config.IConfig.RECEIVE_MAXIMUM;
 import static io.moquette.broker.config.IConfig.SERVER_KEEP_ALIVE_PROPERTY_NAME;
+import static io.moquette.broker.config.IConfig.SESSION_MESSAGE_QUEUE_SIZE;
 import static io.moquette.broker.config.IConfig.SESSION_QUEUE_SIZE;
 import static io.moquette.broker.config.IConfig.SSL_PORT_PROPERTY_NAME;
 import static io.moquette.broker.config.IConfig.SSL_PROVIDER;
@@ -212,6 +213,11 @@ public class FluentConfig {
 
     public FluentConfig sessionQueueSize(int value) {
         configAccumulator.put(SESSION_QUEUE_SIZE, Integer.valueOf(value).toString());
+        return this;
+    }
+
+    public FluentConfig sessionMessageQueueSize(int value) {
+        configAccumulator.put(SESSION_MESSAGE_QUEUE_SIZE, Integer.toString(value));
         return this;
     }
 

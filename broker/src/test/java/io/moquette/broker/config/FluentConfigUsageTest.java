@@ -12,6 +12,17 @@ public class FluentConfigUsageTest {
     }
 
     @Test
+    public void sessionMessageLimitIsIndependentOfTheCommandQueue() {
+        IConfig config = new FluentConfig()
+            .sessionQueueSize(512)
+            .sessionMessageQueueSize(50)
+            .build();
+
+        assertPropertyEquals(config, "512", IConfig.SESSION_QUEUE_SIZE);
+        assertPropertyEquals(config, "50", IConfig.SESSION_MESSAGE_QUEUE_SIZE);
+    }
+
+    @Test
     public void checkTLSSubscopeCanConfigureTheRightProperties() {
         // given
         IConfig config = new FluentConfig()

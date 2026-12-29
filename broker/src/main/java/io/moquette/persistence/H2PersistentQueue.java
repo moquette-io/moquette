@@ -42,8 +42,13 @@ class H2PersistentQueue extends AbstractSessionMessageQueue<SessionRegistry.Enqu
     private final AtomicLong tail;
     private final MVStore store;
     private final String queueName;
+    private final int capacity;
 
     H2PersistentQueue(MVStore store, String queueName) {
+        this(store, queueName, BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    }
+
+    H2PersistentQueue(MVStore store, String queueName, int capacity) {
         if (queueName == null || queueName.isEmpty()) {
             throw new IllegalArgumentException("queueName parameter can't be empty or null");
         }
@@ -53,6 +58,7 @@ class H2PersistentQueue extends AbstractSessionMessageQueue<SessionRegistry.Enqu
 
         this.store = store;
         this.queueName = queueName;
+        this.capacity = capacity;
         this.queueMap = this.store.openMap(MESSAGES_MAP_PREFIX + this.queueName, messageTypeBuilder);
         this.metadataMap = store.openMap(METADATA_MAP_PREFIX + queueName);
         migrateLegacyMetadata(store, queueName, this.metadataMap);
@@ -79,10 +85,10 @@ class H2PersistentQueue extends AbstractSessionMessageQueue<SessionRegistry.Enqu
     @Override
     public void enqueue(SessionRegistry.EnqueuedMessage t) {
         checkEnqueuePreconditions(t);
-        if (head.get() - tail.get() > BrokerConstants.MAX_ELEMENT_IN_QUEUE) {
+        if (head.get() - tail.get() >= capacity) {
             // Like Java BlockingQueue, throw IllegalStateException if capacity has been reached
             Utils.release(t, "H2 enqueuing drop the message");
-            throw new IllegalStateException("Queue capacity of " + BrokerConstants.MAX_ELEMENT_IN_QUEUE + " has been reached");
+            throw new IllegalStateException("Queue capacity of " + capacity + " has been reached");
         } 
         final long nextHead = head.getAndIncrement();
         this.queueMap.put(nextHead, t);

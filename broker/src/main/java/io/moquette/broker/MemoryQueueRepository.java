@@ -1,5 +1,7 @@
 package io.moquette.broker;
 
+import io.moquette.BrokerConstants;
+
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
@@ -8,6 +10,15 @@ import java.util.Set;
 public class MemoryQueueRepository implements IQueueRepository {
 
     private Map<String, SessionMessageQueue<SessionRegistry.EnqueuedMessage>> queues = new HashMap<>();
+    private final int capacity;
+
+    public MemoryQueueRepository() {
+        this(BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+    }
+
+    public MemoryQueueRepository(int capacity) {
+        this.capacity = capacity;
+    }
 
     @Override
     public Set<String> listQueueNames() {
@@ -25,7 +36,7 @@ public class MemoryQueueRepository implements IQueueRepository {
             return queues.get(clientId);
         }
 
-        SessionMessageQueue<SessionRegistry.EnqueuedMessage> queue = new InMemoryQueue(this, clientId);
+        SessionMessageQueue<SessionRegistry.EnqueuedMessage> queue = new InMemoryQueue(this, clientId, capacity);
         queues.put(clientId, queue);
         return queue;
     }

@@ -44,6 +44,18 @@ public class SessionTest {
     }
 
     @Test
+    public void fullMemoryQueueReleasesTheRejectedPublish() {
+        for (int i = 0; i < MAX_ELEMENT_IN_QUEUE; i++) {
+            queuedMessages.enqueue(new SessionRegistry.PubRelMarker());
+        }
+
+        ByteBuf payload = sendQoS1To(client, new Topic("full/queue"), "rejected");
+        client.cleanUp();
+        testChannel.close();
+        Assertions.assertThat(payload.refCnt()).isZero();
+    }
+
+    @Test
     public void testPubAckDrainMessagesRemainingInQueue() {
         final Topic destinationTopic = new Topic("/a/b");
         sendQoS1To(client, destinationTopic, "Hello World!");

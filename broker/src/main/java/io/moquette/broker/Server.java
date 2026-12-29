@@ -182,6 +182,7 @@ public class Server {
         }
         LOG.trace("Starting Moquette Server. MQTT message interceptors={}", getInterceptorIds(handlers));
 
+        final int messageQueueSize = parseSessionMessageQueueSize(config);
         metricsProvider = MetricsManager.createMetricsProvider(config);
 
         scheduler = Executors.newScheduledThreadPool(1);
@@ -231,7 +232,7 @@ public class Server {
             LOG.debug("Configuring persistent subscriptions store and queues, path: {}", dataPath);
             final int autosaveInterval = Integer.parseInt(config.getProperty(BrokerConstants.AUTOSAVE_INTERVAL_PROPERTY_NAME, "30"));
             h2Builder = new H2Builder(scheduler, dataPath, autosaveInterval, clock).initStore();
-            queueRepository = initQueuesRepository(config, dataPath, h2Builder);
+            queueRepository = initQueuesRepository(config, dataPath, h2Builder, messageQueueSize);
             LOG.trace("Configuring H2 subscriptions repository");
             subscriptionsRepository = h2Builder.subscriptionsRepository();
             retainedRepository = h2Builder.retainedRepository();
@@ -239,7 +240,7 @@ public class Server {
         } else {
             LOG.trace("Configuring in-memory subscriptions store");
             subscriptionsRepository = new MemorySubscriptionsRepository();
-            queueRepository = new MemoryQueueRepository();
+            queueRepository = new MemoryQueueRepository(messageQueueSize);
             retainedRepository = new MemoryRetainedRepository();
             sessionsRepository = new MemorySessionsRepository();
         }
@@ -258,7 +259,7 @@ public class Server {
         final int sessionQueueSize = config.intProp(IConfig.SESSION_QUEUE_SIZE, 1024);
         final SessionEventLoopGroup loopsGroup = new SessionEventLoopGroup(interceptor, sessionQueueSize, metricsProvider);
         sessions = new SessionRegistry(subscriptions, sessionsRepository, queueRepository, authorizator, scheduler,
-            clock, globalSessionExpiry, loopsGroup, metricsProvider);
+            clock, globalSessionExpiry, loopsGroup, metricsProvider, messageQueueSize);
 
         final MqttQoS serverGrantedQoS = parseMaxGrantedQoS(config);
         final BrokerConfiguration brokerConfig = new BrokerConfiguration(config);
@@ -316,18 +317,33 @@ public class Server {
         }
     }
 
-    private static IQueueRepository initQueuesRepository(IConfig config, Path dataPath, H2Builder h2Builder) throws IOException {
+    private static int parseSessionMessageQueueSize(IConfig config) {
+        final String error = IConfig.SESSION_MESSAGE_QUEUE_SIZE + " must be a positive integer";
+        final int size;
+        try {
+            size = config.intProp(IConfig.SESSION_MESSAGE_QUEUE_SIZE, BrokerConstants.MAX_ELEMENT_IN_QUEUE);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(error, e);
+        }
+        if (size <= 0) {
+            throw new IllegalArgumentException(error);
+        }
+        return size;
+    }
+
+    private static IQueueRepository initQueuesRepository(IConfig config, Path dataPath, H2Builder h2Builder,
+                                                         int messageQueueSize) throws IOException {
         final IQueueRepository queueRepository;
         final String queueType = config.getProperty(IConfig.PERSISTENT_QUEUE_TYPE_PROPERTY_NAME);
         if ("h2".equalsIgnoreCase(queueType)) {
             LOG.info("Configuring H2 queue store");
-            queueRepository = h2Builder.queueRepository();
+            queueRepository = h2Builder.queueRepository(messageQueueSize);
         } else if ("segmented".equalsIgnoreCase(queueType)) {
             LOG.info("Configuring segmented queue store to {}", dataPath);
             final int pageSize = config.intProp(BrokerConstants.SEGMENTED_QUEUE_PAGE_SIZE, BrokerConstants.DEFAULT_SEGMENTED_QUEUE_PAGE_SIZE);
             final int segmentSize = config.intProp(BrokerConstants.SEGMENTED_QUEUE_SEGMENT_SIZE, BrokerConstants.DEFAULT_SEGMENTED_QUEUE_SEGMENT_SIZE);
             try {
-                queueRepository = new SegmentQueueRepository(dataPath, pageSize, segmentSize);
+                queueRepository = new SegmentQueueRepository(dataPath, pageSize, segmentSize, messageQueueSize);
             } catch (QueueException e) {
                 throw new IOException("Problem in configuring persistent queue on path " + dataPath, e);
             }
