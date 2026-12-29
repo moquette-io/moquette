@@ -447,6 +447,8 @@ public class QueuePool {
             checkpoint.setProperty("queues." + queueCounter + ".length", String.valueOf(queue.length()));
             checkpoint.setProperty("queues." + queueCounter + ".head_offset", String.valueOf(queue.currentHead().segmentOffset(segmentSize)));
             checkpoint.setProperty("queues." + queueCounter + ".tail_offset", String.valueOf(queue.currentTail().segmentOffset(segmentSize)));
+
+            queueCounter++;
         }
 
         final File propertiesFile = dataPath.resolve("checkpoint.properties").toFile();
