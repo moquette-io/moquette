@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT
+   [fix] Fix segmented queues to do not overwrite metadata on the first and loose all references. (#1064)
    [fix] Avoid to persist subscriptions of clean start sessions and clean orphaned subscription. (#1063)
    [fix] Remove subscription also from the subscription directory when a session expires. (#1062) 
    [fix] Topic ACLs rules after a pattern rule must follow in the global rules set. (#1059)
