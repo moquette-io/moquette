@@ -28,6 +28,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -120,10 +121,10 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
     }
 
     @Override
-    public boolean add(String clientId, Topic filter, MqttSubscriptionOption option) {
+    public boolean add(String clientId, Topic filter, MqttSubscriptionOption option, boolean persistent) {
         SubscriptionRequest subRequest = SubscriptionRequest.buildNonShared(clientId, filter, option);
         try {
-            return addNonSharedSubscriptionRequest(subRequest);
+            return addNonSharedSubscriptionRequest(subRequest, persistent);
         } catch (IllegalStateException e) {
             LOG.warn("Failed to add subscription", e);
             return false;
@@ -131,19 +132,22 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
     }
 
     @Override
-    public boolean add(String clientId, Topic filter, MqttSubscriptionOption option, SubscriptionIdentifier subscriptionId) {
+    public boolean add(String clientId, Topic filter, MqttSubscriptionOption option, SubscriptionIdentifier subscriptionId,
+                       boolean persistent) {
         SubscriptionRequest subRequest = SubscriptionRequest.buildNonShared(clientId, filter, option, subscriptionId);
         try {
-            return addNonSharedSubscriptionRequest(subRequest);
+            return addNonSharedSubscriptionRequest(subRequest, persistent);
         } catch (IllegalStateException e) {
             LOG.warn("Failed to add subscription", e);
             return false;
         }
     }
 
-    private boolean addNonSharedSubscriptionRequest(SubscriptionRequest subRequest) {
+    private boolean addNonSharedSubscriptionRequest(SubscriptionRequest subRequest, boolean persistent) {
         boolean notExistingSubscription = ctrie.addToTree(subRequest);
-        subscriptionsRepository.addNewSubscription(subRequest.subscription());
+        if (persistent) {
+            subscriptionsRepository.addNewSubscription(subRequest.subscription());
+        }
         return notExistingSubscription;
     }
 
@@ -201,6 +205,27 @@ public class CTrieSubscriptionDirectory implements ISubscriptionsDirectory {
             sharedSubscriptions.remove(sharedSubscription);
             clientSharedSubscriptions.replace(clientId, sharedSubscriptions);
         }
+    }
+
+    @Override
+    public int removeSubscriptionsOfClientsNotIn(Set<String> clientIdsToKeep) {
+        // copy before removing, the repository could return a view of its storage
+        final List<Subscription> orphans = new ArrayList<>();
+        for (Subscription sub : subscriptionsRepository.listAllSubscriptions()) {
+            if (!clientIdsToKeep.contains(sub.getClientId())) {
+                orphans.add(sub);
+            }
+        }
+        final List<SharedSubscription> sharedOrphans = new ArrayList<>();
+        for (SharedSubscription sub : subscriptionsRepository.listAllSharedSubscription()) {
+            if (!clientIdsToKeep.contains(sub.clientId())) {
+                sharedOrphans.add(sub);
+            }
+        }
+
+        orphans.forEach(s -> removeSubscription(s.getTopicFilter(), s.getClientId()));
+        sharedOrphans.forEach(s -> removeSharedSubscription(s.getShareName(), s.topicFilter(), s.clientId()));
+        return orphans.size() + sharedOrphans.size();
     }
 
     @Override

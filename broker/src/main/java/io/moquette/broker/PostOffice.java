@@ -462,7 +462,7 @@ class PostOffice {
             }).collect(Collectors.toList());
 
         final Set<Subscription> subscriptionToSendRetained = newSubscriptions.stream()
-            .map(this::addSubscriptionReportingNewStatus) // mutating operation of SubscriptionDirectory
+            .map(sub -> addSubscriptionReportingNewStatus(sub, !session.isClean())) // mutating operation of SubscriptionDirectory
             .filter(PostOffice::needToReceiveRetained)
             .map(couple -> couple.v2)
             .collect(Collectors.toSet());
@@ -504,14 +504,14 @@ class PostOffice {
         }
     }
 
-    private Utils.Couple<Boolean, Subscription> addSubscriptionReportingNewStatus(Subscription subscription) {
+    private Utils.Couple<Boolean, Subscription> addSubscriptionReportingNewStatus(Subscription subscription, boolean persistent) {
         final boolean newlyAdded;
         if (subscription.hasSubscriptionIdentifier()) {
             SubscriptionIdentifier subscriptionId = subscription.getSubscriptionIdentifier();
             newlyAdded = subscriptions.add(subscription.getClientId(), subscription.getTopicFilter(),
-                subscription.option(), subscriptionId);
+                subscription.option(), subscriptionId, persistent);
         } else {
-            newlyAdded = subscriptions.add(subscription.getClientId(), subscription.getTopicFilter(), subscription.option());
+            newlyAdded = subscriptions.add(subscription.getClientId(), subscription.getTopicFilter(), subscription.option(), persistent);
         }
         return new Utils.Couple<>(newlyAdded, subscription);
     }

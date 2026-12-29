@@ -260,7 +260,7 @@ public class SessionRegistry {
     }
 
     private void recreateSessionPool() {
-        final Set<String> queues = queueRepository.listQueueNames();
+        final Set<String> queues = new HashSet<>(queueRepository.listQueueNames());
         for (ISessionsRepository.SessionData session : sessionsRepository.list()) {
             // if the subscriptions are present is obviously false
             if (queueRepository.containsQueue(session.clientId())) {
@@ -273,8 +273,21 @@ public class SessionRegistry {
                 trackForRemovalOnExpiration(session);
             }
         }
+        removeOrphanedSubscriptions();
         if (!queues.isEmpty()) {
             LOG.error("Recreating sessions left {} unused queues. This is probably a bug. Session IDs: {}", queues.size(), Arrays.toString(queues.toArray()));
+        }
+    }
+
+    /**
+     * Subscriptions are reloaded in the directory independently from the sessions, drop the ones owned by
+     * clients without a recreated session (e.g. stored by clean sessions), because nothing else would remove them.
+     * */
+    private void removeOrphanedSubscriptions() {
+        // TODO remove this method that fixes the orphaned in next minors (0.20)
+        final int removed = subscriptionsDirectory.removeSubscriptionsOfClientsNotIn(Collections.unmodifiableSet(pool.keySet()));
+        if (removed > 0) {
+            LOG.warn("Removed {} stored subscriptions that belonged to sessions not recreated at startup", removed);
         }
     }
 
