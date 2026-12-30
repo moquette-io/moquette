@@ -58,7 +58,7 @@ public class SessionDisconnectPubackTest {
         postOffice = new PostOffice(subscriptions, new MemoryRetainedRepository(), sessionsRegistry, sessions,
             interceptor, authorizator, loops, metrics);
         MockAuthenticator authenticator = new MockAuthenticator(Collections.singleton(CLIENT_ID), Collections.emptyMap());
-        BrokerConfiguration brokerConfig = new BrokerConfiguration(true, true, false, NO_BUFFER_FLUSH);
+        BrokerConfiguration brokerConfig = new BrokerConfiguration(true, true, NO_BUFFER_FLUSH);
         connection = new MQTTConnection(new EmbeddedChannel(), brokerConfig, authenticator, sessionsRegistry, postOffice);
     }
 

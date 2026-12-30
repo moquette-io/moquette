@@ -78,7 +78,7 @@ public class ServerIntegrationTopicRewriteTest {
 
             @Override
             public Topic rewriteTopicInverse(Topic clientTopic, Topic publishedTopicInternal) {
-                Matcher matcher = patternInverse.matcher((CharSequence) publishedTopicInternal);
+                Matcher matcher = patternInverse.matcher(publishedTopicInternal.toString());
                 if (matcher.matches()) {
                     String publishedTopicClient = "sensor/" + matcher.group(1);
                     LOG.info("Inverse-Rewritten {} to {}", publishedTopicInternal, publishedTopicClient);

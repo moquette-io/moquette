@@ -469,7 +469,6 @@ public class QueuePool {
             checkpoint.setProperty("queues." + queueCounter + ".head_offset", String.valueOf(queue.currentHead().segmentOffset(segmentSize)));
             checkpoint.setProperty("queues." + queueCounter + ".tail_offset", String.valueOf(queue.currentTail().segmentOffset(segmentSize)));
 
-            // each queue has its own index: loadQueueDefinitions reads queues.0, queues.1, ... up to the first gap
             queueCounter++;
         }
 

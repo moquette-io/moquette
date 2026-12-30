@@ -48,6 +48,8 @@ public abstract class IConfig {
     public static final String WSS_PORT_PROPERTY_NAME = "secure_websocket_port";
     public static final String WEB_SOCKET_PATH_PROPERTY_NAME = "websocket_path";
     public static final String ACL_FILE_PROPERTY_NAME = "acl_file";
+    /** true (default) to re-check the publisher's write authorization before delivering a retained message */
+    public static final String CHECK_RETAIN_SOURCE_PROPERTY_NAME = "check_retain_source";
     public static final String PERSISTENT_CLIENT_EXPIRATION_PROPERTY_NAME = "persistent_client_expiration";
     public static final String SESSION_QUEUE_SIZE = "session_queue_size";
     public static final String ENABLE_TELEMETRY_NAME = "telemetry_enabled";

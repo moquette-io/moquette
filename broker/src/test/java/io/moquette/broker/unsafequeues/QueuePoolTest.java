@@ -8,7 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.moquette.BrokerConstants;
-import io.moquette.broker.unsafequeues.Queue;
+
 import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
@@ -63,6 +63,49 @@ class QueuePoolTest {
         assertEquals(1, lastSegment);
 
         assertEquals("test", checkpoint.get("queues.0.name"), "Queue name must match");
+    }
+
+    @Test
+    public void checkpointKeepsAllTheQueuesWhenPoolHasMoreThanOne() throws QueueException, IOException {
+        final String[] queueNames = {"client_1", "client_2", "client_3"};
+        final Set<String> queueNamesSet = new HashSet<>(Arrays.asList(queueNames));
+
+        QueuePool queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        createAndFillQueues(queueNames, queuePool);
+        queuePool.close();
+
+        // verify the checkpoint contains one entry for each queue, without overwriting the previous ones
+        final Properties checkpoint = loadCheckpoint(tempQueueFolder.resolve("checkpoint.properties"));
+        final Set<String> namesInCheckpoint = new HashSet<>();
+        for (int i = 0; i < queueNames.length; i++) {
+            assertTrue(checkpoint.containsKey("queues." + i + ".name"), "Checkpoint must contain queues." + i + ".name");
+            namesInCheckpoint.add(checkpoint.getProperty("queues." + i + ".name"));
+        }
+        assertEquals(queueNamesSet, namesInCheckpoint, "Checkpoint must list all the queues");
+
+        // reload and verify that every queue is back with its content
+        queuePool = QueuePool.loadQueues(tempQueueFolder, PAGE_SIZE, SEGMENT_SIZE);
+        assertEquals(queueNamesSet, queuePool.queueNames(), "All queues must be reloaded");
+        for (String name : queueNames) {
+            final Queue queue = queuePool.getOrCreate(name);
+            final Optional<ByteBuffer> payload = queue.dequeue();
+            assertTrue(payload.isPresent(), "Queue " + name + " must still contain its message");
+            verifyPayload("payload of " + name, payload.get());
+        }
+        queuePool.close();
+    }
+
+    private static void verifyPayload(String expectedPayload, ByteBuffer payload) {
+        final byte[] bytes = new byte[payload.remaining()];
+        payload.get(bytes);
+        assertEquals(expectedPayload, new String(bytes, StandardCharsets.UTF_8));
+    }
+
+    private static void createAndFillQueues(String[] queueNames, QueuePool queuePool) throws QueueException {
+        for (String name : queueNames) {
+            final Queue queue = queuePool.getOrCreate(name);
+            queue.enqueue(ByteBuffer.wrap(("payload of " + name).getBytes(StandardCharsets.UTF_8)));
+        }
     }
 
     private Properties loadCheckpoint(Path checkpointPath) throws IOException {

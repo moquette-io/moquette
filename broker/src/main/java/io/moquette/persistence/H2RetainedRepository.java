@@ -1,6 +1,7 @@
 package io.moquette.persistence;
 
 import io.moquette.broker.IRetainedRepository;
+import io.moquette.broker.SourceIdentity;
 import io.moquette.broker.RetainedMessage;
 import io.moquette.broker.subscriptions.Subscription;
 import io.moquette.broker.subscriptions.Topic;
@@ -20,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 public class H2RetainedRepository implements IRetainedRepository {
 
@@ -43,10 +45,13 @@ public class H2RetainedRepository implements IRetainedRepository {
     }
 
     @Override
-    public void retain(Topic topic, MqttPublishMessage msg) {
-        byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg));
-        retainedMap.put(topic, toStore);
+    public void retain(Topic topic, MqttPublishMessage msg, SourceIdentity source) {
+        retainedMap.put(topic, newRetainedMessage(topic, msg, Objects.requireNonNull(source, "source can't be null"), null));
+    }
+
+    @Override
+    public void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg) {
+        retainedMap.put(topic, newRetainedMessage(topic, msg, null, null));
     }
 
     private static MqttProperties.MqttProperty[] extractPropertiesArray(MqttPublishMessage msg) {
@@ -55,10 +60,23 @@ public class H2RetainedRepository implements IRetainedRepository {
     }
 
     @Override
-    public void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime) {
+    public void retain(Topic topic, MqttPublishMessage msg, Instant expiryTime, SourceIdentity source) {
+        retainedExpireMap.put(topic, newRetainedMessage(topic, msg, Objects.requireNonNull(source, "source can't be null"), expiryTime));
+    }
+
+    @Override
+    public void retainWithoutSourceIdentity(Topic topic, MqttPublishMessage msg, Instant expiryTime) {
+        retainedExpireMap.put(topic, newRetainedMessage(topic, msg, null, expiryTime));
+    }
+
+    private static RetainedMessage newRetainedMessage(Topic topic, MqttPublishMessage msg, SourceIdentity source,
+                                                      Instant expiryTime) {
         byte[] rawPayload = payloadToByteArray(msg);
-        final RetainedMessage toStore = new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), expiryTime);
-        retainedExpireMap.put(topic, toStore);
+        if (expiryTime == null) {
+            return new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg), source);
+        }
+        return new RetainedMessage(topic, msg.fixedHeader().qosLevel(), rawPayload, extractPropertiesArray(msg),
+            expiryTime, source);
     }
 
     private static byte[] payloadToByteArray(MqttPublishMessage msg) {
@@ -106,12 +124,19 @@ public class H2RetainedRepository implements IRetainedRepository {
         // - payload byte[]
         // - flag map to say if contains properties, expiry time (MSB, LSB)
         // - (opt) expiry time in epoch millis long
+        // - (opt) source identity: publisher clientId String, then (opt) publisher username String
         // - (opt) properties
+        // Flags added later (publisher ones) are absent in data written by older versions, which are read
+        // as messages without publisher.
 
         private final PropertiesDataType propertiesDataType = new PropertiesDataType();
 
         private static final byte MESSAGE_EXPIRY_FLAG = 0x01;
         private static final byte PROPERTIES_FLAG = MESSAGE_EXPIRY_FLAG << 1;
+        private static final byte PUBLISHER_CLIENT_ID_FLAG = PROPERTIES_FLAG << 1;
+        private static final byte PUBLISHER_USERNAME_FLAG = PUBLISHER_CLIENT_ID_FLAG << 1;
+        // the publisher is the broker itself (internal publish), no clientId nor username are stored
+        private static final byte PUBLISHER_INTERNAL_FLAG = PUBLISHER_USERNAME_FLAG << 1;
 
         @Override
         public int getMemory(RetainedMessage retainedMsg) {
@@ -121,6 +146,13 @@ public class H2RetainedRepository implements IRetainedRepository {
                 1; // flags
             if (retainedMsg.getExpiryTime() != null) {
                 bytesSize += 8; // long
+            }
+            if (retainedMsg.getSource().isPresent() && !retainedMsg.getSource().get().isInternal()) {
+                final SourceIdentity source = retainedMsg.getSource().get();
+                bytesSize += StringDataType.INSTANCE.getMemory(source.getClientId());
+                if (source.getUsername().isPresent()) {
+                    bytesSize += StringDataType.INSTANCE.getMemory(source.getUsername().get());
+                }
             }
             int propertiesSize = retainedMsg.getMqttProperties().length > 0 ?
                 propertiesDataType.getMemory(retainedMsg.getMqttProperties()) :
@@ -144,10 +176,29 @@ public class H2RetainedRepository implements IRetainedRepository {
                 flagsBitmask = (byte) (flagsBitmask | PROPERTIES_FLAG);
             }
 
+            if (retainedMsg.getSource().isPresent()) {
+                final SourceIdentity source = retainedMsg.getSource().get();
+                if (source.isInternal()) {
+                    flagsBitmask = (byte) (flagsBitmask | PUBLISHER_INTERNAL_FLAG);
+                } else {
+                    flagsBitmask = (byte) (flagsBitmask | PUBLISHER_CLIENT_ID_FLAG);
+                    if (source.getUsername().isPresent()) {
+                        flagsBitmask = (byte) (flagsBitmask | PUBLISHER_USERNAME_FLAG);
+                    }
+                }
+            }
+
             buff.put(flagsBitmask);
 
             if (retainedMsg.getExpiryTime() != null) {
                 buff.putLong(retainedMsg.getExpiryTime().toEpochMilli());
+            }
+            if (retainedMsg.getSource().isPresent() && !retainedMsg.getSource().get().isInternal()) {
+                final SourceIdentity source = retainedMsg.getSource().get();
+                StringDataType.INSTANCE.write(buff, source.getClientId());
+                if (source.getUsername().isPresent()) {
+                    StringDataType.INSTANCE.write(buff, source.getUsername().get());
+                }
             }
 
             if (retainedMsg.getMqttProperties().length > 0) {
@@ -174,6 +225,19 @@ public class H2RetainedRepository implements IRetainedRepository {
                 expiry = null;
             }
 
+            final SourceIdentity source;
+            if ((flags & PUBLISHER_INTERNAL_FLAG) > 0) {
+                source = SourceIdentity.internal();
+            } else if ((flags & PUBLISHER_CLIENT_ID_FLAG) > 0) {
+                final String publisherClientId = StringDataType.INSTANCE.read(buff);
+                final String publisherUsername = (flags & PUBLISHER_USERNAME_FLAG) > 0 ?
+                    StringDataType.INSTANCE.read(buff) : null;
+                source = SourceIdentity.of(publisherClientId, publisherUsername);
+            } else {
+                // not tracked: written by a version that didn't track the publisher, or with check_retain_source disabled
+                source = null;
+            }
+
             final MqttProperties.MqttProperty[] mqttProperties;
             if ((flags & PROPERTIES_FLAG) > 0) {
                 mqttProperties = propertiesDataType.read(buff);
@@ -182,9 +246,11 @@ public class H2RetainedRepository implements IRetainedRepository {
             }
 
             if ((flags & MESSAGE_EXPIRY_FLAG) > 0) {
-                return new RetainedMessage(new Topic(topicStr), qos, payload, mqttProperties, expiry);
+                return new RetainedMessage(new Topic(topicStr), qos, payload, mqttProperties, expiry,
+                    source);
             } else {
-                return new RetainedMessage(new Topic(topicStr), qos, payload, mqttProperties);
+                return new RetainedMessage(new Topic(topicStr), qos, payload, mqttProperties,
+                    source);
             }
         }
 

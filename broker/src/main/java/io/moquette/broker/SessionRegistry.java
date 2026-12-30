@@ -241,11 +241,20 @@ public class SessionRegistry {
 
     private void removeExpiredSession(ISessionsRepository.SessionData expiredSession) {
         final String expiredAt = expiredSession.expireAt().map(Instant::toString).orElse("UNDEFINED");
-        LOG.debug("Removing session {}, expired on {}", expiredSession.clientId(), expiredAt);
-        remove(expiredSession.clientId());
+        final String clientId = expiredSession.clientId();
+        LOG.debug("Removing session {}, expired on {}", clientId, expiredAt);
+
+        final Session session = pool.get(clientId);
+        if (session != null) {
+            unsubscribe(session);
+        } else {
+            // the session isn't in the pool, use the subscriptions directory as source of truth
+            unsubscribeAll(subscriptionsDirectory.clientSubscriptions(clientId));
+        }
+        remove(clientId);
         sessionsRepository.delete(expiredSession);
 
-        subscriptionsDirectory.removeSharedSubscriptionsForClient(expiredSession.clientId());
+        subscriptionsDirectory.removeSharedSubscriptionsForClient(clientId);
     }
 
     private void trackForRemovalOnExpiration(ISessionsRepository.SessionData session) {
@@ -258,21 +267,35 @@ public class SessionRegistry {
     }
 
     private void recreateSessionPool() {
-        final Set<String> queues = queueRepository.listQueueNames();
+        final Set<String> queues = new HashSet<>(queueRepository.listQueueNames());
         for (ISessionsRepository.SessionData session : sessionsRepository.list()) {
             // if the subscriptions are present is obviously false
             if (queueRepository.containsQueue(session.clientId())) {
                 final SessionMessageQueue<EnqueuedMessage> persistentQueue = queueRepository.getOrCreateQueue(session.clientId());
                 queues.remove(session.clientId());
                 Session rehydrated = new Session(session, false, persistentQueue, authorizator);
+                rehydrated.addSubscriptions(subscriptionsDirectory.clientSubscriptions(session.clientId()));
                 pool.put(session.clientId(), rehydrated);
                 metricsProvider.addOpenSession();
 
                 trackForRemovalOnExpiration(session);
             }
         }
+        removeOrphanedSubscriptions();
         if (!queues.isEmpty()) {
             LOG.error("Recreating sessions left {} unused queues. This is probably a bug. Session IDs: {}", queues.size(), Arrays.toString(queues.toArray()));
+        }
+    }
+
+    /**
+     * Subscriptions are reloaded in the directory independently from the sessions, drop the ones owned by
+     * clients without a recreated session (e.g. stored by clean sessions), because nothing else would remove them.
+     * */
+    private void removeOrphanedSubscriptions() {
+        // TODO remove this method that fixes the orphaned in next minors (0.20)
+        final int removed = subscriptionsDirectory.removeSubscriptionsOfClientsNotIn(Collections.unmodifiableSet(pool.keySet()));
+        if (removed > 0) {
+            LOG.warn("Removed {} stored subscriptions that belonged to sessions not recreated at startup", removed);
         }
     }
 
@@ -370,7 +393,11 @@ public class SessionRegistry {
     }
 
     private void unsubscribe(Session session) {
-        for (Subscription existingSub : session.getSubscriptions()) {
+        unsubscribeAll(session.getSubscriptions());
+    }
+
+    private void unsubscribeAll(Collection<Subscription> subscriptions) {
+        for (Subscription existingSub : subscriptions) {
             if (existingSub.hasShareName()) {
                 subscriptionsDirectory.removeSharedSubscription(existingSub);
             } else {

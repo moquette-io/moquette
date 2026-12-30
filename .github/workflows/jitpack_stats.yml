@@ -1,0 +1,46 @@
+name: JitPack download stats
+
+on:
+  schedule:
+    - cron: "0 10 * * 0"   # every Sunday at 10:00 UTC
+  workflow_dispatch:        # manual runs, useful for testing
+
+permissions:
+  contents: write
+
+concurrency:
+  group: jitpack-stats
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          # Deploy key with write access, allowed to bypass main's branch protection
+          ssh-key: ${{ secrets.DEPLOY_KEY }}
+
+      - name: Fetch JitPack stats and append to CSV
+        run: |
+          set -euo pipefail
+          FILE=stats/jitpack-downloads.csv
+          URL=https://jitpack.io/api/downloads/com.github.moquette-io/moquette
+
+          mkdir -p stats
+          [ -f "$FILE" ] || echo "date,week,month" > "$FILE"
+
+          resp=$(curl -fsS --retry 3 --retry-delay 10 "$URL")
+          week=$(jq -er '.week' <<<"$resp")
+          month=$(jq -er '.month' <<<"$resp")
+
+          echo "$(date -u +%F),$week,$month" >> "$FILE"
+
+      - name: Commit and push
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add stats/jitpack-downloads.csv
+          git commit -m "[skip ci] Updated JitPack download stats $(date -u +%F)"
+          git push origin HEAD:main

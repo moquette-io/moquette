@@ -77,7 +77,6 @@ public class ServerIntegrationPahoCanPublishOnReadBlockedTopicTest {
     protected void startServer(String dbPath) throws IOException {
         m_server = new Server();
         final Properties configProps = IntegrationUtils.prepareTestProperties(dbPath);
-        configProps.setProperty(BrokerConstants.REAUTHORIZE_SUBSCRIPTIONS_ON_CONNECT, "true");
         configProps.setProperty(IConfig.ENABLE_TELEMETRY_NAME, "false");
         configProps.setProperty(IConfig.PERSISTENT_QUEUE_TYPE_PROPERTY_NAME, "segmented");
         m_config = new MemoryConfig(configProps);

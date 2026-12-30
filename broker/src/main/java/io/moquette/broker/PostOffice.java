@@ -60,7 +60,6 @@ import java.util.stream.Collectors;
 import static io.moquette.broker.Utils.messageId;
 import io.moquette.interception.TopicRewriter;
 import io.moquette.interception.TopicRewriterUnity;
-import io.moquette.metrics.MetricsManager;
 import io.moquette.metrics.MetricsProvider;
 import static io.netty.handler.codec.mqtt.MqttMessageIdVariableHeader.from;
 import static io.netty.handler.codec.mqtt.MqttQoS.AT_MOST_ONCE;
@@ -69,7 +68,7 @@ import static io.netty.handler.codec.mqtt.MqttQoS.FAILURE;
 
 class PostOffice {
 
-    private static final String INTERNAL_PUBLISHER = "internal_publisher";
+    private static final String INTERNAL_PUBLISHER = SourceIdentity.internal().getClientId();
     public static final String BT_ROUTE_TARGET = "Route to target session";
     public static final String BT_PUB_IN = "PUB in";
 
@@ -216,6 +215,7 @@ class PostOffice {
     private final ScheduledExpirationService<ExpirableTopic> retainedMessagesExpirationService;
     private final MqttQoS maxServerGrantedQos;
     private final MetricsProvider metricsProvider;
+    private final boolean checkRetainSource;
 
 
     static class ExpirableTopic implements Expirable {
@@ -256,6 +256,16 @@ class PostOffice {
                Authorizator authorizator,
                SessionEventLoopGroup sessionLoops, Clock clock, MqttQoS maxServerGrantedQos,
                MetricsProvider metricsProvider) {
+        this(subscriptions, retainedRepository, sessionRegistry, sessionRepository, interceptor, authorizator,
+            sessionLoops, clock, maxServerGrantedQos, metricsProvider, true);
+    }
+
+    PostOffice(ISubscriptionsDirectory subscriptions, IRetainedRepository retainedRepository,
+               SessionRegistry sessionRegistry, ISessionsRepository sessionRepository, BrokerInterceptor interceptor,
+               Authorizator authorizator,
+               SessionEventLoopGroup sessionLoops, Clock clock, MqttQoS maxServerGrantedQos,
+               MetricsProvider metricsProvider, boolean checkRetainSource) {
+        this.checkRetainSource = checkRetainSource;
         this.authorizator = authorizator;
         this.subscriptions = subscriptions;
         this.retainedRepository = retainedRepository;
@@ -440,7 +450,7 @@ class PostOffice {
             }).collect(Collectors.toList());
 
         final Set<Subscription> subscriptionToSendRetained = newSubscriptions.stream()
-            .map(this::addSubscriptionReportingNewStatus) // mutating operation of SubscriptionDirectory
+            .map(sub -> addSubscriptionReportingNewStatus(sub, !session.isClean())) // mutating operation of SubscriptionDirectory
             .filter(PostOffice::needToReceiveRetained)
             .map(couple -> couple.v2)
             .collect(Collectors.toSet());
@@ -483,9 +493,9 @@ class PostOffice {
         }
     }
 
-    private Utils.Couple<Boolean, Subscription> addSubscriptionReportingNewStatus(Subscription subscription) {
+    private Utils.Couple<Boolean, Subscription> addSubscriptionReportingNewStatus(Subscription subscription, boolean persistent) {
         final boolean newlyAdded;
-        newlyAdded = subscriptions.add(subscription);
+        newlyAdded = subscriptions.add(subscription, persistent);
         return new Utils.Couple<>(newlyAdded, subscription);
     }
 
@@ -545,6 +555,9 @@ class PostOffice {
             }
 
             for (RetainedMessage retainedMsg : retainedMsgs) {
+                if (checkRetainSource && !isRetainedSourceStillAuthorized(retainedMsg)) {
+                    continue;
+                }
                 MqttProperties.MqttProperty[] properties = prepareSubscriptionProperties(subscription, Arrays.asList(retainedMsg.getMqttProperties()));
                 final MqttQoS retainedQos = retainedMsg.qosLevel();
                 MqttQoS qos = lowerQosToTheSubscriptionDesired(subscription, retainedQos);
@@ -556,6 +569,32 @@ class PostOffice {
                 payloadBuf.release();
             }
         }
+    }
+
+    /**
+     * Re-apply the write authorization to the identity that published the retained message, so that a revoked
+     * publisher can't keep delivering its retained message. A message without a recorded source (stored before
+     * source tracking or with check_retain_source disabled) can't be verified, so it's not delivered.
+     * */
+    private boolean isRetainedSourceStillAuthorized(RetainedMessage retainedMsg) {
+        final Optional<SourceIdentity> source = retainedMsg.getSource();
+        if (!source.isPresent()) {
+            LOG.warn("Retained message on topic {} has no source identity, can't verify write authorization, " +
+                "not delivering it", retainedMsg.getTopic());
+            return false;
+        }
+        final SourceIdentity identity = source.get();
+        if (identity.isInternal()) {
+            // published by the embedding application, which is not subject to authorization
+            return true;
+        }
+        final boolean authorized = authorizator.canWrite(retainedMsg.getTopic(),
+            identity.getUsername().orElse(null), identity.getClientId());
+        if (!authorized) {
+            LOG.info("Publisher of retained message on topic {} is no more authorized to write, not delivering it. " +
+                "clientId: {}", retainedMsg.getTopic(), identity.getClientId());
+        }
+        return authorized;
     }
 
     private MqttProperties.MqttProperty[] appendMessageExpiry(MqttProperties.MqttProperty[] properties,
@@ -724,7 +763,7 @@ class PostOffice {
         if (routes.isAllSuccess()) {
             // QoS1 message was enqueued successfully to every event loop
             connection.sendPubAck(messageID);
-            manageRetain(topic, msg);
+            manageRetain(topic, msg, clientId, username);
             interceptor.notifyTopicPublished(msg, clientId, username);
         } else {
             // some session event loop enqueue raised a problem
@@ -752,7 +791,7 @@ class PostOffice {
         return isValid;
     }
 
-    private void manageRetain(Topic topic, MqttPublishMessage msg) {
+    private void manageRetain(Topic topic, MqttPublishMessage msg, String clientId, String username) {
         if (isRetained(msg)) {
             if (!msg.payload().isReadable()) {
                 retainedRepository.cleanRetained(topic);
@@ -765,11 +804,19 @@ class PostOffice {
                     Duration messageExpiry = Duration.ofSeconds(getIntProperty(publishProperties,
                         MqttPropertyType.PUBLICATION_EXPIRY_INTERVAL));
                     Instant expiryTime = Instant.now().plus(messageExpiry);
-                    retainedRepository.retain(topic, msg, expiryTime);
+                    if (checkRetainSource) {
+                        retainedRepository.retain(topic, msg, expiryTime, SourceIdentity.of(clientId, username));
+                    } else {
+                        retainedRepository.retainWithoutSourceIdentity(topic, msg, expiryTime);
+                    }
                     // track the topic to be wiped
                     retainedMessagesExpirationService.track(topic.toString(), new ExpirableTopic(topic, expiryTime));
                 } else {
-                    retainedRepository.retain(topic, msg);
+                    if (checkRetainSource) {
+                        retainedRepository.retain(topic, msg, SourceIdentity.of(clientId, username));
+                    } else {
+                        retainedRepository.retainWithoutSourceIdentity(topic, msg);
+                    }
                 }
             }
         }
@@ -953,12 +1000,10 @@ class PostOffice {
 
             if (sub.getTopicFilterClient().hasWildcard() && sub.isTopicRewritten()) {
                 // Topic contains a wildcard AND is rewritten. The interceptor that did the rewriting
-                // must tell us what topic the client expects.
+                // must tell us what topic name the client expects.
                 topic = topicRewriter.rewriteTopicInverse(sub.getTopicFilterClient(), topic);
-            } else {
-                // Non-Wildcard or non-rewritten topic, we can use the client version.
-                topic = sub.getTopicFilterClient();
             }
+
 
             metricsProvider.addMessage(SessionEventLoop.getThreadQueueId(), qos.value());
             Collection<? extends MqttProperties.MqttProperty> existingProperties = msg.variableHeader().properties().listAll();
@@ -1037,7 +1082,7 @@ class PostOffice {
         if (publishRoutings.isAllSuccess()) {
             // QoS2 PUB message was enqueued successfully to every event loop
             connection.sendPubRec(messageID);
-            manageRetain(topic, msg);
+            manageRetain(topic, msg, clientId, username);
             interceptor.notifyTopicPublished(msg, clientId, username);
         } else {
             // some session event loop enqueue raised a problem
@@ -1085,7 +1130,11 @@ class PostOffice {
             retainedRepository.cleanRetained(topic);
             return publishResult;
         }
-        retainedRepository.retain(topic, msg);
+        if (checkRetainSource) {
+            retainedRepository.retain(topic, msg, SourceIdentity.internal());
+        } else {
+            retainedRepository.retainWithoutSourceIdentity(topic, msg);
+        }
         return publishResult;
     }
 
