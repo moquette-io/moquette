@@ -1,17 +1,5 @@
-Version 0.19-SNAPSHOT
-   [fix] Fix segmented queues to do not overwrite metadata on the first and loose all references. (#1064)
-   [fix] Avoid to persist subscriptions of clean start sessions and clean orphaned subscription. (#1063)
-   [fix] Remove subscription also from the subscription directory when a session expires. (#1062) 
-   [fix] Topic ACLs rules after a pattern rule must follow in the global rules set. (#1059)
-   [fix] Reject '/' in client id and username when substituting pattern ACL rules, to avoid cross-tenant access. (#1043)
-   [deps] Updated Netty to 4.1.142 (#1040)
+Version 0.19-SNAPSHOT:
    [fix] Fix an inverted condition in topic rewriter. (#1041)
-   [fix] Updated H2 subscription storage to avoid potential clashes of client and topic filter. (#1039)
-   [breaking] Removed 'reauthorize_subscriptions_on_connect' constants 31c6965dd449ad738d3e7b76c9a04f5901f5ee61
-   [fix] Recreate Session's subscriptions when rehydrating from storage. (#1038)
-   [fix] Add `check_retain_source` to recheck ACL rules on retained messages publish. (#1036)
-   [fix] In ACL files avoid to parse last topic wildcards (`#`) as comment markers. (#998)
-   [fix] Avoid to crash loop by NPE if receiving a PUBACK after DISCONNECT. (#996)
    [feature] Added MQTT5 enhanced authentication support with SCRAM-SHA-256, via a pluggable ExtendedAuthenticator SPI and a new `moquette-scramauthenticator` module that loads users from `config/users.yaml`. (#993)
    [feature] Added method for message interceptors to get the original message. (#948)
    [feature] Pass remote address of a client when notify to interceptor handlers, adding it into InterceptConnectMessage. (#946)
@@ -30,7 +18,22 @@ Version 0.19-SNAPSHOT
      - Metrics endpoint can be found on http://localhost:9400/metrics by default.
      - port can be changed with `metrics_endpoint_port`. Set to 0 to disable http endpoint.
    [fix] Fixed SegmentedQueues not being cleaned up on session purge. (#833)
-   
+
+Version 0.18.3:
+   [fix] Fix segmented queues to do not overwrite metadata on the first and loose all references. (#1064)
+   [fix] Avoid to persist subscriptions of clean start sessions and clean orphaned subscription. (#1063)
+   [fix] Remove subscription also from the subscription directory when a session expires. (#1062) 
+   [fix] Topic ACLs rules after a pattern rule must follow in the global rules set. (#1059)
+   [fix] Reject '/' in client id and username when substituting pattern ACL rules, to avoid cross-tenant access. (#1043)
+   [deps] Updated Netty to 4.1.142 (#1040)
+   [fix] Updated H2 subscription storage to avoid potential clashes of client and topic filter. (#1039)
+   [breaking] Removed 'reauthorize_subscriptions_on_connect' constants 31c6965dd449ad738d3e7b76c9a04f5901f5ee61
+   [fix] Recreate Session's subscriptions when rehydrating from storage. (#1038)
+   [fix] Add `check_retain_source` to recheck ACL rules on retained messages publish. (#1036)
+   [fix] In ACL files avoid to parse last topic wildcards (`#`) as comment markers. (#998)
+   [fix] Avoid to crash loop by NPE if receiving a PUBACK after DISCONNECT. (#996)
+   [fix] Fixed auth check on shared subscriptions not fully working. (#919)
+      
 Version 0.18.2:
    [fix] Use ACLs to verifies inflights and queue messages right on session takeover. (#987)
    [fix] Fails to start the broker when a parsing error happens in the config. (#986)
