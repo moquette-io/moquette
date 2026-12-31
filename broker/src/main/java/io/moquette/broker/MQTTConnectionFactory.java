@@ -15,6 +15,7 @@
  */
 package io.moquette.broker;
 
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.IAuthenticator;
 import io.netty.channel.Channel;
 
@@ -34,6 +35,6 @@ class MQTTConnectionFactory {
     }
 
     MQTTConnection create(Channel channel) {
-        return new MQTTConnection(channel, brokerConfig, authenticator, sessionRegistry, postOffice);
+        return new MQTTConnection(channel, brokerConfig, authenticator, sessionRegistry, postOffice, Settings.from(brokerConfig.config()));
     }
 }

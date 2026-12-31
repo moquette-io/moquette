@@ -15,6 +15,8 @@
  */
 package io.moquette.broker;
 
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
@@ -36,15 +38,18 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.Charset;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.*;
 
 import static io.moquette.broker.MQTTConnectionPublishTest.memorySessionsRepository;
 import static io.moquette.BrokerConstants.NO_BUFFER_FLUSH;
-import static io.moquette.broker.PostOfficePublishTest.ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID;
-import static io.moquette.broker.PostOfficePublishTest.SUBSCRIBER_ID;
+
 import io.moquette.metrics.MetricsProvider;
 import io.moquette.metrics.MetricsProviderNull;
+
+import static io.moquette.broker.PostOfficePublishTest.*;
 import static io.netty.handler.codec.mqtt.MqttQoS.AT_MOST_ONCE;
 import static io.netty.handler.codec.mqtt.MqttQoS.EXACTLY_ONCE;
 import static java.util.Collections.singleton;
@@ -71,9 +76,16 @@ public class PostOfficeSubscribeTest {
     private IAuthenticator mockAuthenticator;
     private SessionRegistry sessionRegistry;
     public static final BrokerConfiguration CONFIG = new BrokerConfiguration(true, true, NO_BUFFER_FLUSH);
+    public static final Settings BROKER_SETTINGS;
     private MemoryQueueRepository queueRepository;
     private ScheduledExecutorService scheduler;
     private ISessionsRepository fakeSessionRepo;
+
+    static {
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        BROKER_SETTINGS = Settings.from(rawConfig);
+    }
 
     @BeforeEach
     public void setUp() {
@@ -82,7 +94,7 @@ public class PostOfficeSubscribeTest {
             .build();
 
         prepareSUT();
-        createMQTTConnection(CONFIG);
+        createMQTTConnection(CONFIG, BROKER_SETTINGS);
     }
 
     @AfterEach
@@ -90,9 +102,9 @@ public class PostOfficeSubscribeTest {
         scheduler.shutdown();
     }
 
-    private void createMQTTConnection(BrokerConfiguration config) {
+    private void createMQTTConnection(BrokerConfiguration config, final Settings brokerSettings) {
         channel = new EmbeddedChannel();
-        connection = createMQTTConnection(config, channel);
+        connection = createMQTTConnection(config, channel, brokerSettings);
     }
 
     private void prepareSUT() {
@@ -114,8 +126,8 @@ public class PostOfficeSubscribeTest {
                              ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, permitAll, loopsGroup, mp);
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel) {
-        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut);
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, final Settings brokerSettings) {
+        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut, brokerSettings);
     }
 
 //    protected void connect() {
@@ -253,7 +265,7 @@ public class PostOfficeSubscribeTest {
         assertEquals(1, subscriptions.size(), "Disconnection MUSTN'T clear subscriptions");
 
         EmbeddedChannel anotherChannel = new EmbeddedChannel();
-        MQTTConnection anotherConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, anotherChannel);
+        MQTTConnection anotherConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, anotherChannel, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         anotherConn.processConnect(ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(anotherChannel);
         assertEquals(1, subscriptions.size(), "After a reconnect, subscription MUST be still present");
@@ -297,7 +309,7 @@ public class PostOfficeSubscribeTest {
             .cleanSession(true)
             .build();
         channel = new EmbeddedChannel();
-        connection = createMQTTConnection(CONFIG, channel);
+        connection = createMQTTConnection(CONFIG, channel, BROKER_SETTINGS);
         connection.processConnect(connectMessage).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(channel);
         assertEquals(0, subscriptions.size(), "After CONNECT with clean, subscription MUST be empty");
@@ -331,7 +343,7 @@ public class PostOfficeSubscribeTest {
 
         // subscriber connects subscribe to topic /news and receive the last retained message
         EmbeddedChannel subChannel = new EmbeddedChannel();
-        MQTTConnection subConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, subChannel);
+        MQTTConnection subConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, subChannel, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         subConn.processConnect(ConnectionTestUtils.buildConnect(SUBSCRIBER_ID)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(subChannel);
         subscribe(subConn, NEWS_TOPIC, MqttQoS.AT_MOST_ONCE);

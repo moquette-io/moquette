@@ -134,7 +134,7 @@ public class RetainedMessageAclRevocationAcrossRestartTest {
 
     private void startServer(String dbPath, Path passwordFile, Path aclFile) throws IOException {
         Properties props = IntegrationUtils.prepareTestProperties(dbPath);
-        props.put(IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
+        props.put(IConfig.ALLOW_ANONYMOUS.key(), "false");
         props.put(IConfig.PASSWORD_FILE_PROPERTY_NAME, passwordFile.toAbsolutePath().toString());
         props.put(IConfig.ACL_FILE_PROPERTY_NAME, aclFile.toAbsolutePath().toString());
         server = new Server();

@@ -15,6 +15,8 @@
  */
 package io.moquette.broker;
 
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
@@ -34,6 +36,8 @@ import org.junit.jupiter.api.Test;
 import java.nio.charset.Charset;
 import java.time.Instant;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.*;
 
 import static io.moquette.broker.MQTTConnectionPublishTest.memorySessionsRepository;
@@ -64,8 +68,15 @@ public class PostOfficeUnsubscribeTest {
     private IAuthenticator mockAuthenticator;
     private SessionRegistry sessionRegistry;
     public static final BrokerConfiguration CONFIG = new BrokerConfiguration(true, true, NO_BUFFER_FLUSH);
+    public static final Settings BROKER_SETTINGS;
     private MemoryQueueRepository queueRepository;
     private ScheduledExecutorService scheduler;
+    
+    static {
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        BROKER_SETTINGS = Settings.from(rawConfig);
+    }
 
     @BeforeEach
     public void setUp() {
@@ -74,7 +85,7 @@ public class PostOfficeUnsubscribeTest {
             .build();
 
         prepareSUT();
-        createMQTTConnection(CONFIG);
+        createMQTTConnection(CONFIG, BROKER_SETTINGS);
     }
 
     @AfterEach
@@ -82,9 +93,9 @@ public class PostOfficeUnsubscribeTest {
         scheduler.shutdown();
     }
 
-    private void createMQTTConnection(BrokerConfiguration config) {
+    private void createMQTTConnection(BrokerConfiguration config, final Settings brokerSettings) {
         channel = new EmbeddedChannel();
-        connection = createMQTTConnection(config, channel);
+        connection = createMQTTConnection(config, channel, brokerSettings);
     }
 
     private void prepareSUT() {
@@ -106,8 +117,8 @@ public class PostOfficeUnsubscribeTest {
                              ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, permitAll, loopsGroup, mp);
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel) {
-        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut);
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, final Settings brokerSettings) {
+        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut, brokerSettings);
     }
 
     protected static void connect(MQTTConnection connection, String clientId) {
@@ -208,7 +219,7 @@ public class PostOfficeUnsubscribeTest {
 
         // connect on another channel
         EmbeddedChannel anotherChannel = new EmbeddedChannel();
-        MQTTConnection anotherConnection = createMQTTConnection(CONFIG, anotherChannel);
+        MQTTConnection anotherConnection = createMQTTConnection(CONFIG, anotherChannel, BROKER_SETTINGS);
         anotherConnection.processConnect(connectMessage).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(anotherChannel);
 
@@ -237,7 +248,7 @@ public class PostOfficeUnsubscribeTest {
 
         // reconnect FAKE_CLIENT on another channel
         EmbeddedChannel anotherChannel2 = new EmbeddedChannel();
-        MQTTConnection anotherConnection2 = createMQTTConnection(CONFIG, anotherChannel2);
+        MQTTConnection anotherConnection2 = createMQTTConnection(CONFIG, anotherChannel2, BROKER_SETTINGS);
         anotherConnection2.processConnect(notCleanConnect).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(anotherChannel2);
 
@@ -249,7 +260,7 @@ public class PostOfficeUnsubscribeTest {
         connectPublishDisconnectFromAnotherClient(secondPayload, NEWS_TOPIC);
 
         EmbeddedChannel anotherChannel3 = new EmbeddedChannel();
-        MQTTConnection anotherConnection3 = createMQTTConnection(CONFIG, anotherChannel3);
+        MQTTConnection anotherConnection3 = createMQTTConnection(CONFIG, anotherChannel3, BROKER_SETTINGS);
         anotherConnection3.processConnect(notCleanConnect).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(anotherChannel3);
 
@@ -274,14 +285,14 @@ public class PostOfficeUnsubscribeTest {
 
     private MQTTConnection connectNotCleanAs(String clientId) {
         EmbeddedChannel channel = new EmbeddedChannel();
-        MQTTConnection connection = createMQTTConnection(CONFIG, channel);
+        MQTTConnection connection = createMQTTConnection(CONFIG, channel, BROKER_SETTINGS);
         ConnectionTestUtils.connect(connection, ConnectionTestUtils.buildConnectNotClean(clientId));
         return connection;
     }
 
     private MQTTConnection connectAs(String clientId) {
         EmbeddedChannel channel = new EmbeddedChannel();
-        MQTTConnection connection = createMQTTConnection(CONFIG, channel);
+        MQTTConnection connection = createMQTTConnection(CONFIG, channel, BROKER_SETTINGS);
         ConnectionTestUtils.connect(connection, ConnectionTestUtils.buildConnect(clientId));
         return connection;
     }
@@ -305,7 +316,7 @@ public class PostOfficeUnsubscribeTest {
 
         final MqttConnectMessage notCleanConnect = ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID);
         EmbeddedChannel subscriberChannel = new EmbeddedChannel();
-        MQTTConnection subscriberConnection = createMQTTConnection(CONFIG, subscriberChannel);
+        MQTTConnection subscriberConnection = createMQTTConnection(CONFIG, subscriberChannel, BROKER_SETTINGS);
         subscriberConnection.processConnect(notCleanConnect).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(subscriberChannel);
 
@@ -341,7 +352,7 @@ public class PostOfficeUnsubscribeTest {
         publishQos1(publisher, NEWS_TOPIC, "Hello world MQTT!!-2", 100);
         publishQos1(publisher, NEWS_TOPIC, "Hello world MQTT!!-3", 101);
 
-        createMQTTConnection(CONFIG);
+        createMQTTConnection(CONFIG, BROKER_SETTINGS);
         connect(this.connection, FAKE_CLIENT_ID);
         ConnectionTestUtils.verifyPublishIsReceived(channel, AT_LEAST_ONCE, "Hello world MQTT!!-2");
         ConnectionTestUtils.verifyPublishIsReceived(channel, AT_LEAST_ONCE, "Hello world MQTT!!-3");
@@ -386,7 +397,7 @@ public class PostOfficeUnsubscribeTest {
         publishQos2(publisher, NEWS_TOPIC, "Hello world MQTT!!-1");
         publishQos2(publisher, NEWS_TOPIC, "Hello world MQTT!!-2");
 
-        createMQTTConnection(CONFIG);
+        createMQTTConnection(CONFIG, BROKER_SETTINGS);
         connect(this.connection, FAKE_CLIENT_ID);
         ConnectionTestUtils.verifyPublishIsReceived(channel, EXACTLY_ONCE, "Hello world MQTT!!-1");
         ConnectionTestUtils.verifyPublishIsReceived(channel, EXACTLY_ONCE, "Hello world MQTT!!-2");

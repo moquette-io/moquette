@@ -1,5 +1,7 @@
 package io.moquette.broker;
 
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.Topic;
 import io.netty.buffer.ByteBuf;
@@ -18,6 +20,9 @@ import io.moquette.broker.subscriptions.Subscription;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+
 import org.assertj.core.api.Assertions;
 
 import static io.moquette.BrokerConstants.*;
@@ -134,7 +139,10 @@ public class SessionTest {
 
     private void createConnection(Session client) {
         BrokerConfiguration brokerConfiguration = new BrokerConfiguration(true, false, NO_BUFFER_FLUSH);
-        MQTTConnection mqttConnection = new MQTTConnection(testChannel, brokerConfiguration, null, null, null);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        Settings brokerSettings = Settings.from(rawConfig);
+        MQTTConnection mqttConnection = new MQTTConnection(testChannel, brokerConfiguration, null, null, null, brokerSettings);
         mqttConnection.assignSendQuota(new LimitedQuota(INFLIGHT_WINDOW_SIZE));
         client.markConnecting();
         client.bind(mqttConnection);

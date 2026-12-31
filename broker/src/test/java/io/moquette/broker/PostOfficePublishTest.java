@@ -15,6 +15,8 @@
  */
 package io.moquette.broker;
 
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
@@ -39,6 +41,7 @@ import java.util.concurrent.*;
 
 import static io.moquette.broker.MQTTConnectionPublishTest.memorySessionsRepository;
 import static io.moquette.BrokerConstants.NO_BUFFER_FLUSH;
+import static io.moquette.broker.PostOfficeUnsubscribeTest.BROKER_SETTINGS;
 import static io.moquette.broker.PostOfficeUnsubscribeTest.CONFIG;
 
 import io.moquette.metrics.MetricsProvider;
@@ -71,16 +74,23 @@ public class PostOfficePublishTest {
     private MockAuthenticator mockAuthenticator;
     static final BrokerConfiguration ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID =
         new BrokerConfiguration(true, true, NO_BUFFER_FLUSH);
+    static final Settings ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS;
     private MemoryRetainedRepository retainedRepository;
     private MemoryQueueRepository queueRepository;
     private ScheduledExecutorService scheduler;
+    
+    static {
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS = Settings.from(rawConfig);
+    }
 
     @BeforeEach
     public void setUp() {
         initPostOfficeAndSubsystems();
 
         mockAuthenticator = new MockAuthenticator(singleton(FAKE_CLIENT_ID), singletonMap(TEST_USER, TEST_PWD));
-        connection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID);
+        connection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         channel = (EmbeddedChannel) connection.channel;
 
         connectMessage = ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID);
@@ -92,12 +102,12 @@ public class PostOfficePublishTest {
         sut.terminate();
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config) {
-        return createMQTTConnection(config, new EmbeddedChannel());
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, final Settings brokerSettings) {
+        return createMQTTConnection(config, new EmbeddedChannel(), brokerSettings);
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel) {
-        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut);
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, final Settings brokerSettings) {
+        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut, brokerSettings);
     }
 
     private void initPostOfficeAndSubsystems() {
@@ -172,7 +182,7 @@ public class PostOfficePublishTest {
 
     private MQTTConnection connectAs(String clientId) {
         EmbeddedChannel channel = new EmbeddedChannel();
-        MQTTConnection connection = createMQTTConnection(CONFIG, channel);
+        MQTTConnection connection = createMQTTConnection(CONFIG, channel, BROKER_SETTINGS);
         ConnectionTestUtils.connect(connection, ConnectionTestUtils.buildConnect(clientId));
         return connection;
     }
@@ -213,12 +223,12 @@ public class PostOfficePublishTest {
         final Set<String> clientIds = new HashSet<>(Arrays.asList(FAKE_CLIENT_ID, FAKE_CLIENT_ID2));
         mockAuthenticator = new MockAuthenticator(clientIds, singletonMap(TEST_USER, TEST_PWD));
         EmbeddedChannel channel1 = new EmbeddedChannel();
-        MQTTConnection connection1 = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, channel1);
+        MQTTConnection connection1 = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, channel1, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         connection1.processConnect(ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(channel1);
 
         EmbeddedChannel channel2 = new EmbeddedChannel();
-        MQTTConnection connection2 = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, channel2);
+        MQTTConnection connection2 = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, channel2, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         connection2.processConnect(ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID2)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(channel2);
 
@@ -276,7 +286,7 @@ public class PostOfficePublishTest {
         ConnectionTestUtils.assertConnectAccepted(channel);
         subscribe(connection, NEWS_TOPIC, AT_LEAST_ONCE);
 
-        MQTTConnection senderConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID);
+        MQTTConnection senderConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         senderConnection.processConnect(ConnectionTestUtils.buildConnect("Publisher")).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(senderConnection);
 
@@ -299,7 +309,7 @@ public class PostOfficePublishTest {
         ConnectionTestUtils.assertConnectAccepted(channel);
         subscribe(connection, NEWS_TOPIC, EXACTLY_ONCE);
 
-        MQTTConnection senderConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID);
+        MQTTConnection senderConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         senderConnection.processConnect(ConnectionTestUtils.buildConnect("Publisher")).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(senderConnection);
 
@@ -326,7 +336,7 @@ public class PostOfficePublishTest {
 
         // publish a QoS 1 message from another client publish a message on the topic
         EmbeddedChannel pubChannel = new EmbeddedChannel();
-        MQTTConnection pubConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, pubChannel);
+        MQTTConnection pubConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, pubChannel, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         pubConn.processConnect(ConnectionTestUtils.buildConnect(PUBLISHER_ID)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(pubChannel);
 
@@ -338,7 +348,7 @@ public class PostOfficePublishTest {
                 .topicName(NEWS_TOPIC).build(), Instant.MAX);
 
         // simulate a reconnection from the other client
-        connection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID);
+        connection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         channel = (EmbeddedChannel) connection.channel;
         connectMessage = ConnectionTestUtils.buildConnectNotClean(FAKE_CLIENT_ID);
         connection.processConnect(connectMessage).completableFuture().get();
@@ -358,14 +368,14 @@ public class PostOfficePublishTest {
 
         // connect - subscribe from another connection but with same ClientID
         EmbeddedChannel secondChannel = new EmbeddedChannel();
-        MQTTConnection secondConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, secondChannel);
+        MQTTConnection secondConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, secondChannel, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         secondConn.processConnect(ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(secondChannel);
         subscribe(secondConn, NEWS_TOPIC, AT_LEAST_ONCE);
 
         // publish a QoS 1 message another client publish a message on the topic
         EmbeddedChannel pubChannel = new EmbeddedChannel();
-        MQTTConnection pubConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, pubChannel);
+        MQTTConnection pubConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, pubChannel, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         pubConn.processConnect(ConnectionTestUtils.buildConnect(PUBLISHER_ID)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(pubChannel);
 
@@ -391,7 +401,7 @@ public class PostOfficePublishTest {
 
         // Exercise
         EmbeddedChannel pubChannel = new EmbeddedChannel();
-        MQTTConnection pubConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, pubChannel);
+        MQTTConnection pubConn = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, pubChannel, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         pubConn.processConnect(ConnectionTestUtils.buildConnect(PUBLISHER_ID)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(pubChannel);
 
@@ -416,7 +426,7 @@ public class PostOfficePublishTest {
         connection.processConnect(connectMessage).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(channel);
 
-        MQTTConnection senderConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID);
+        MQTTConnection senderConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         senderConnection.processConnect(ConnectionTestUtils.buildConnect("Publisher")).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(senderConnection);
 

@@ -16,6 +16,7 @@
 
 package io.moquette.broker;
 
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.IAuthenticator;
 import io.moquette.broker.security.IAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
@@ -39,7 +40,6 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -48,6 +48,7 @@ import java.util.concurrent.ScheduledExecutorService;
 
 import static io.moquette.broker.MQTTConnectionPublishTest.memorySessionsRepository;
 import static io.moquette.broker.PostOfficePublishTest.ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID;
+import static io.moquette.broker.PostOfficePublishTest.ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -127,7 +128,7 @@ public class PostOfficeRetainedSourceCheckTest {
 
     private MQTTConnection connect(String clientId, EmbeddedChannel channel) throws ExecutionException, InterruptedException {
         final MQTTConnection connection = new MQTTConnection(channel, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, acceptAll,
-            sessionRegistry, sut);
+            sessionRegistry, sut, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
         connection.processConnect(ConnectionTestUtils.buildConnect(clientId)).completableFuture().get();
         ConnectionTestUtils.assertConnectAccepted(channel);
         return connection;

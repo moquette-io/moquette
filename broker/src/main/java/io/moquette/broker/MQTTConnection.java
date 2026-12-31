@@ -16,6 +16,8 @@
 package io.moquette.broker;
 
 import io.moquette.BrokerConstants;
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.AuthenticatorRegistry;
 import io.moquette.broker.security.ExtendedAuthenticator;
 import io.moquette.broker.security.ExtendedAuthenticator.AuthenticatorResult;
@@ -51,7 +53,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 import javax.net.ssl.SSLPeerUnverifiedException;
 
 import static io.netty.channel.ChannelFutureListener.CLOSE_ON_FAILURE;
@@ -74,6 +75,7 @@ final class MQTTConnection {
     
     final Channel channel;
     private final BrokerConfiguration brokerConfig;
+    private Settings settings;
     private final IAuthenticator authenticator;
     private final AuthenticatorRegistry extendedAuthenticators;
     private EnhancedAuthenticatorHandshake authHandshake;
@@ -109,13 +111,13 @@ final class MQTTConnection {
     }
 
     MQTTConnection(Channel channel, BrokerConfiguration brokerConfig, IAuthenticator authenticator,
-                   SessionRegistry sessionRegistry, PostOffice postOffice) {
-        this(channel, brokerConfig, authenticator, new AuthenticatorRegistry(), sessionRegistry, postOffice);
+                   SessionRegistry sessionRegistry, PostOffice postOffice, final Settings settings) {
+        this(channel, brokerConfig, authenticator, new AuthenticatorRegistry(), sessionRegistry, postOffice, settings);
     }
 
-    MQTTConnection(Channel channel, BrokerConfiguration brokerConfig, IAuthenticator authenticator, 
+    MQTTConnection(Channel channel, BrokerConfiguration brokerConfig, IAuthenticator authenticator,
                    AuthenticatorRegistry extendedAuthenticators,
-                   SessionRegistry sessionRegistry, PostOffice postOffice) {
+                   SessionRegistry sessionRegistry, PostOffice postOffice, final Settings settings) {
         this.channel = channel;
         this.brokerConfig = brokerConfig;
         this.authenticator = authenticator;
@@ -125,6 +127,7 @@ final class MQTTConnection {
         this.connected = false;
         this.protocolVersion = UNDEFINED_VERSION;
         this.topicAliasMaximum = brokerConfig.topicAliasMaximum();
+        this.settings = settings;
     }
 
     void handleMessage(MqttMessage msg) {
@@ -759,7 +762,7 @@ final class MQTTConnection {
         }
 
         if (userName == null || userName.isEmpty()) {
-            if (brokerConfig.isAllowAnonymous()) {
+            if (IConfig.ALLOW_ANONYMOUS.get(settings)) {
                 return true;
             } else {
                 LOG.info("Client didn't supply any credentials and MQTT anonymous mode is disabled. CId={}", clientId);

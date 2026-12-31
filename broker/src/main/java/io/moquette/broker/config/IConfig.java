@@ -31,7 +31,7 @@ public abstract class IConfig {
     public static final String PORT_PROPERTY_NAME = "port";
     public static final String HOST_PROPERTY_NAME = "host";
     public static final String PASSWORD_FILE_PROPERTY_NAME = "password_file";
-    public static final String ALLOW_ANONYMOUS_PROPERTY_NAME = "allow_anonymous";
+    public static final Setting<Boolean> ALLOW_ANONYMOUS = Setting.booleanSetting("allow_anonymous", true);
     public static final String PEER_CERTIFICATE_AS_USERNAME = "peer_certificate_as_username";
     public static final String AUTHENTICATOR_CLASS_NAME = "authenticator_class";
     public static final String AUTHORIZATOR_CLASS_NAME = "authorizator_class";
@@ -101,7 +101,7 @@ public abstract class IConfig {
         setProperty(PASSWORD_FILE_PROPERTY_NAME, "");
         // setProperty(BrokerConstants.PERSISTENT_STORE_PROPERTY_NAME,
         // BrokerConstants.DEFAULT_PERSISTENT_PATH);
-        setProperty(ALLOW_ANONYMOUS_PROPERTY_NAME, Boolean.TRUE.toString());
+        setProperty(ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
         setProperty(AUTHENTICATOR_CLASS_NAME, "");
         setProperty(AUTHORIZATOR_CLASS_NAME, "");
         setProperty(NETTY_MAX_BYTES_PROPERTY_NAME, String.valueOf(DEFAULT_NETTY_MAX_BYTES_IN_MESSAGE));

@@ -10,34 +10,7 @@ import java.util.Locale;
 import java.util.Properties;
 import java.util.function.Consumer;
 
-import static io.moquette.broker.config.IConfig.ACL_FILE_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.AUTHENTICATOR_CLASS_NAME;
-import static io.moquette.broker.config.IConfig.AUTHORIZATOR_CLASS_NAME;
-import static io.moquette.broker.config.IConfig.BUFFER_FLUSH_MS_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.CHECK_RETAIN_SOURCE_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.DATA_PATH_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.DEFAULT_NETTY_MAX_BYTES_IN_MESSAGE;
-import static io.moquette.broker.config.IConfig.ENABLE_TELEMETRY_NAME;
-import static io.moquette.broker.config.IConfig.HOST_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.JKS_PATH_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.KEY_MANAGER_PASSWORD_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.KEY_STORE_PASSWORD_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.KEY_STORE_TYPE;
-import static io.moquette.broker.config.IConfig.NETTY_MAX_BYTES_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.PASSWORD_FILE_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.PEER_CERTIFICATE_AS_USERNAME;
-import static io.moquette.broker.config.IConfig.PERSISTENCE_ENABLED_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.PERSISTENT_CLIENT_EXPIRATION_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.PERSISTENT_QUEUE_TYPE_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.PORT_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.RECEIVE_MAXIMUM;
-import static io.moquette.broker.config.IConfig.SERVER_KEEP_ALIVE_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.SESSION_QUEUE_SIZE;
-import static io.moquette.broker.config.IConfig.SSL_PORT_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.SSL_PROVIDER;
-import static io.moquette.broker.config.IConfig.TOPIC_ALIAS_MAXIMUM_PROPERTY_NAME;
-import static io.moquette.broker.config.IConfig.WEB_SOCKET_PORT_PROPERTY_NAME;
+import static io.moquette.broker.config.IConfig.*;
 
 /**
  *  DSL to create Moquette config.
@@ -91,7 +64,7 @@ public class FluentConfig {
         configAccumulator.put(HOST_PROPERTY_NAME, BrokerConstants.HOST);
         configAccumulator.put(PASSWORD_FILE_PROPERTY_NAME, "");
         configAccumulator.put(PEER_CERTIFICATE_AS_USERNAME, Boolean.FALSE.toString());
-        configAccumulator.put(ALLOW_ANONYMOUS_PROPERTY_NAME, Boolean.TRUE.toString());
+        configAccumulator.put(ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
         configAccumulator.put(AUTHENTICATOR_CLASS_NAME, "");
         configAccumulator.put(AUTHORIZATOR_CLASS_NAME, "");
         configAccumulator.put(NETTY_MAX_BYTES_PROPERTY_NAME, String.valueOf(DEFAULT_NETTY_MAX_BYTES_IN_MESSAGE));
@@ -176,7 +149,7 @@ public class FluentConfig {
     }
 
     public FluentConfig disallowAnonymous() {
-        configAccumulator.put(ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
+        configAccumulator.put(ALLOW_ANONYMOUS.key(), "false");
         return this;
     }
 

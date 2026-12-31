@@ -16,12 +16,7 @@
 package io.moquette.broker;
 
 import io.moquette.BrokerConstants;
-import io.moquette.broker.config.FileResourceLoader;
-import io.moquette.broker.config.FluentConfig;
-import io.moquette.broker.config.IConfig;
-import io.moquette.broker.config.IResourceLoader;
-import io.moquette.broker.config.MemoryConfig;
-import io.moquette.broker.config.ResourceLoaderConfig;
+import io.moquette.broker.config.*;
 import io.moquette.broker.security.*;
 import io.moquette.broker.unsafequeues.QueueException;
 import io.moquette.interception.InterceptHandler;
@@ -262,6 +257,7 @@ public class Server {
 
         final MqttQoS serverGrantedQoS = parseMaxGrantedQoS(config);
         final BrokerConfiguration brokerConfig = new BrokerConfiguration(config);
+        final Settings settings = Settings.from(config);
         dispatcher = new PostOffice(subscriptions, retainedRepository, sessions, sessionsRepository, interceptor,
             authorizator, loopsGroup, clock, serverGrantedQoS, metricsProvider, brokerConfig.isCheckRetainSource());
         if (topicRewriter != null) {

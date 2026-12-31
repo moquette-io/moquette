@@ -59,7 +59,7 @@ public class UnautheticatedUsersAndACLTest {
 
         final String dbPath = IntegrationUtils.tempH2Path(tempFolder);
         final Properties props = IntegrationUtils.prepareTestProperties(dbPath);
-        props.put(IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
+        props.put(IConfig.ALLOW_ANONYMOUS.key(), "false");
         props.put(IConfig.ACL_FILE_PROPERTY_NAME, aclFile.toAbsolutePath().toString());
         // no PASSWORD_FILE_PROPERTY_NAME and no AUTHENTICATOR_CLASS_NAME
 

@@ -15,6 +15,8 @@
  */
 package io.moquette.broker;
 
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.IAuthenticator;
 import io.moquette.broker.security.PemUtils;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
@@ -41,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.cert.Certificate;
 import java.security.cert.CertificateEncodingException;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -104,8 +107,11 @@ public class MQTTConnectionConnectTest {
         sessionRegistry = new SessionRegistry(subscriptions, fakeSessionRepo, queueRepository, permitAll, scheduler, loopsGroup, mp);
         postOffice = new PostOffice(subscriptions, new MemoryRetainedRepository(), sessionRegistry, fakeSessionRepo,
                                     ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, permitAll, loopsGroup, mp);
+        
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
 
-        sut = createMQTTConnection(CONFIG);
+        sut = createMQTTConnection(CONFIG, Settings.from(rawConfig));
         channel = (EmbeddedChannel) sut.channel;
     }
 
@@ -114,18 +120,18 @@ public class MQTTConnectionConnectTest {
         scheduler.shutdown();
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config) {
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, final Settings brokerSettings) {
         EmbeddedChannel channel = new EmbeddedChannel();
-        return createMQTTConnection(config, channel, postOffice);
+        return createMQTTConnection(config, channel, postOffice, brokerSettings);
     }
 
-    private MQTTConnection createMQTTConnectionWithPostOffice(BrokerConfiguration config, PostOffice postOffice) {
+    private MQTTConnection createMQTTConnectionWithPostOffice(BrokerConfiguration config, PostOffice postOffice, final Settings brokerSettings) {
         EmbeddedChannel channel = new EmbeddedChannel();
-        return createMQTTConnection(config, channel, postOffice);
+        return createMQTTConnection(config, channel, postOffice, brokerSettings);
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, PostOffice postOffice) {
-        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, postOffice);
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, PostOffice postOffice, final Settings brokerSettings) {
+        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, postOffice, brokerSettings);
     }
 
     @Test
@@ -308,10 +314,12 @@ public class MQTTConnectionConnectTest {
         final byte[] PEER_CERT_BYTES = "PEER_CERT".getBytes(StandardCharsets.UTF_8);
         MqttConnectMessage msg = connMsg.clientId(FAKE_CLIENT_ID).build();
         BrokerConfiguration config = new BrokerConfiguration(false, true, false, 0);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.FALSE.toString());
         Certificate peerCertificate = mock(Certificate.class);
 
         // Add SslHandler to channel
-        sut = createMQTTConnection(config);
+        sut = createMQTTConnection(config, Settings.from(rawConfig));
         channel = (EmbeddedChannel) sut.channel;
         channel.pipeline().addFirst("ssl", createFakeSslHandler(peerCertificate));
 
@@ -320,7 +328,7 @@ public class MQTTConnectionConnectTest {
             singletonMap(PemUtils.certificatesToPem(peerCertificate), null));
 
         // Exercise
-        final MQTTConnection sslConnection = createMQTTConnection(config, sut.channel, postOffice);
+        final MQTTConnection sslConnection = createMQTTConnection(config, sut.channel, postOffice, Settings.from(rawConfig));
         sslConnection.processConnect(msg);
 
         // Verify
@@ -334,10 +342,13 @@ public class MQTTConnectionConnectTest {
         final byte[] PEER_CERT_BYTES = "BAD_PEER_CERT".getBytes(StandardCharsets.UTF_8);
         MqttConnectMessage msg = connMsg.clientId(FAKE_CLIENT_ID).build();
         BrokerConfiguration config = new BrokerConfiguration(false, true, false, 0);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.FALSE.toString());
+        
         Certificate peerCertificate = mock(Certificate.class);
 
         // Add SslHandler to channel
-        sut = createMQTTConnection(config);
+        sut = createMQTTConnection(config, Settings.from(rawConfig));
         channel = (EmbeddedChannel) sut.channel;
         channel.pipeline().addFirst("ssl", createFakeSslHandler(peerCertificate));
 
@@ -345,7 +356,7 @@ public class MQTTConnectionConnectTest {
         mockAuthenticator = new MockAuthenticator(singleton(FAKE_CLIENT_ID), new HashMap<>());
 
         // Exercise
-        final MQTTConnection sslConnection = createMQTTConnection(config, sut.channel, postOffice);
+        final MQTTConnection sslConnection = createMQTTConnection(config, sut.channel, postOffice, Settings.from(rawConfig));
         sslConnection.processConnect(msg);
 
         // Verify
@@ -359,8 +370,9 @@ public class MQTTConnectionConnectTest {
     public void prohibitAnonymousClient() {
         MqttConnectMessage msg = connMsg.clientId(FAKE_CLIENT_ID).build();
         BrokerConfiguration config = new BrokerConfiguration(false, true, NO_BUFFER_FLUSH);
-
-        sut = createMQTTConnection(config);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.FALSE.toString());
+        sut = createMQTTConnection(config, Settings.from(rawConfig));
         channel = (EmbeddedChannel) sut.channel;
 
         // Exercise
@@ -377,8 +389,9 @@ public class MQTTConnectionConnectTest {
             .username(TEST_USER + "_fake")
             .build();
         BrokerConfiguration config = new BrokerConfiguration(false, true, NO_BUFFER_FLUSH);
-
-        createMQTTConnection(config);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.FALSE.toString());
+        createMQTTConnection(config, Settings.from(rawConfig));
 
         // Exercise
         sut.processConnect(msg);
@@ -391,8 +404,9 @@ public class MQTTConnectionConnectTest {
     @Test
     public void testZeroByteClientIdNotAllowed() {
         BrokerConfiguration config = new BrokerConfiguration(false, false, NO_BUFFER_FLUSH);
-
-        sut = createMQTTConnection(config);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.FALSE.toString());
+        sut = createMQTTConnection(config, Settings.from(rawConfig));
         channel = (EmbeddedChannel) sut.channel;
 
         // Connect message with clean session set to true and client id is null.
@@ -442,7 +456,7 @@ public class MQTTConnectionConnectTest {
 
         // Exercise
         BrokerConfiguration config = new BrokerConfiguration(true, true, NO_BUFFER_FLUSH);
-        final MQTTConnection evilConnection = createMQTTConnection(config, evilChannel, postOffice);
+        final MQTTConnection evilConnection = createMQTTConnection(config, evilChannel, postOffice, Settings.from(config.config()));
         evilConnection.processConnect(evilClientConnMsg);
 
         // Verify
@@ -463,7 +477,7 @@ public class MQTTConnectionConnectTest {
         assertEqualsConnAck(CONNECTION_ACCEPTED, channel.readOutbound());
 
         // now create another connection and check the new one closes the older
-        MQTTConnection anotherConnection = createMQTTConnection(CONFIG);
+        MQTTConnection anotherConnection = createMQTTConnection(CONFIG, Settings.from(CONFIG.config()));
         anotherConnection.processConnect(msg).completableFuture().get();
         EmbeddedChannel anotherChannel = (EmbeddedChannel) anotherConnection.channel;
         assertEqualsConnAck(CONNECTION_ACCEPTED, anotherChannel.readOutbound());
