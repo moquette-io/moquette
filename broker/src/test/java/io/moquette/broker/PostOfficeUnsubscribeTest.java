@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.Charset;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.concurrent.*;
 
@@ -186,6 +187,30 @@ public class PostOfficeUnsubscribeTest {
 
         MqttUnsubAckMessage unsubAckMessageAck = channel.readOutbound();
         assertEquals(messageId, unsubAckMessageAck.variableHeader().messageId(), "Unsubscribe must be accepted");
+    }
+
+    @Test
+    public void givenMqtt5UnsubscribeWithMultipleFiltersThenAckHasReasonCodePerFilter() {
+        MqttConnectMessage mqtt5Connect = MqttMessageBuilders.connect()
+            .protocolVersion(MqttVersion.MQTT_5)
+            .clientId(FAKE_CLIENT_ID)
+            .cleanSession(true)
+            .build();
+        ConnectionTestUtils.connect(connection, mqtt5Connect);
+        subscribe(connection, NEWS_TOPIC, AT_MOST_ONCE);
+        subscribe(connection, "/sports", AT_MOST_ONCE);
+
+        List<String> topics = Arrays.asList(NEWS_TOPIC, "/missing", "/sports");
+        sut.unsubscribe(topics, connection, 7);
+
+        MqttUnsubAckMessage unsubAck = channel.readOutbound();
+        assertEquals(7, unsubAck.variableHeader().messageId());
+        assertEquals(
+            Arrays.asList(
+                (short) MqttReasonCodes.UnsubAck.SUCCESS.byteValue(),
+                (short) MqttReasonCodes.UnsubAck.NO_SUBSCRIPTION_EXISTED.byteValue(),
+                (short) MqttReasonCodes.UnsubAck.SUCCESS.byteValue()),
+            unsubAck.payload().unsubscribeReasonCodes());
     }
 
     @Test
