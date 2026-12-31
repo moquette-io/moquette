@@ -22,3 +22,6 @@ assignees: '@andsel'
 - [ ] Update `README.md` on `main` to reference the new version.
 - [ ] Forward port the Changelog on `main` branch.
 - [ ] Verify with JBang script is pulled from JitPack.
+- [ ] Check Jitpack, go on UI search the tag and press `Get it`
+  - [ ] verify it's correclty deployed `curl -sI https://jitpack.io/com/github/moquette-io/moquette/moquette-broker/v0.18.3/moquette-broker-v0.18.3.pom | head -1`
+ - [ ] Verify build logs with `curl -s https://jitpack.io/com/github/moquette-io/moquette/v0.18.3/build.log`
