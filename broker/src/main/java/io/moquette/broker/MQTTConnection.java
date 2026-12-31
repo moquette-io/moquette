@@ -1171,7 +1171,7 @@ final class MQTTConnection {
         MqttFixedHeader fixedHeader = new MqttFixedHeader(MqttMessageType.PUBREC, false, AT_MOST_ONCE,
             false, 0);
         MqttPubAckMessage pubRecMessage = new MqttPubAckMessage(fixedHeader, from(messageID));
-        sendIfWritableElseDrop(pubRecMessage);
+        sendControlMessage(pubRecMessage);
     }
 
     void sendPubRec(int messageID, MqttReasonCodes.PubRec reasonCode) {
@@ -1182,7 +1182,7 @@ final class MQTTConnection {
             reasonCode.byteValue(), MqttProperties.NO_PROPERTIES);
         MqttPubAckMessage pubRecMessage = new MqttPubAckMessage(fixedHeader, variableHeader);
 
-        sendIfWritableElseDrop(pubRecMessage);
+        sendControlMessage(pubRecMessage);
     }
 
     private void processPubRel(MqttMessage msg) {
@@ -1215,30 +1215,47 @@ final class MQTTConnection {
         sendIfWritableElseDrop(publishMsg);
     }
 
+    void sendPubRel(int messageID) {
+        sendControlMessage(pubrel(messageID));
+    }
+
     void sendIfWritableElseDrop(MqttMessage msg) {
         if (LOG.isDebugEnabled()) {
             LOG.debug("OUT {}", msg.fixedHeader().messageType());
         }
         if (channel.isWritable()) {
-            LOG.debug("Sending message {} on the wire to {}", msg.fixedHeader().messageType(), getClientId());
-            // Sending to external, retain a duplicate. Just retain is not
-            // enough, since the receiver must have full control.
-            // Retain because the OutboundHandler does a release of the buffer.
-            Object retainedDup = msg;
-            if (msg instanceof ByteBufHolder) {
-                retainedDup = Utils.retainDuplicate((ByteBufHolder) msg, "mqtt connection send PUB");
-            }
-
-            ChannelFuture channelFuture;
-            if (brokerConfig.getBufferFlushMillis() == BrokerConstants.IMMEDIATE_BUFFER_FLUSH) {
-                channelFuture = channel.writeAndFlush(retainedDup);
-            } else {
-                channelFuture = channel.write(retainedDup);
-            }
-            channelFuture.addListener(FIRE_EXCEPTION_ON_FAILURE);
+            writeMessage(msg);
         } else {
             LOG.debug("Dropping message {} from the wire, msg: {}", msg.fixedHeader().messageType(), msg);
         }
+    }
+
+    private void sendControlMessage(MqttMessage msg) {
+        if (LOG.isDebugEnabled()) {
+            LOG.debug("OUT {}", msg.fixedHeader().messageType());
+        }
+        // Control packets are small and bounded by the in-flight window. Dropping them on
+        // backpressure would stall MQTT 5 flows because retransmission only happens on reconnect.
+        writeMessage(msg);
+    }
+
+    private void writeMessage(MqttMessage msg) {
+        LOG.debug("Sending message {} on the wire to {}", msg.fixedHeader().messageType(), getClientId());
+        // Sending to external, retain a duplicate. Just retain is not
+        // enough, since the receiver must have full control.
+        // Retain because the OutboundHandler does a release of the buffer.
+        Object retainedDup = msg;
+        if (msg instanceof ByteBufHolder) {
+            retainedDup = Utils.retainDuplicate((ByteBufHolder) msg, "mqtt connection send PUB");
+        }
+
+        ChannelFuture channelFuture;
+        if (brokerConfig.getBufferFlushMillis() == BrokerConstants.IMMEDIATE_BUFFER_FLUSH) {
+            channelFuture = channel.writeAndFlush(retainedDup);
+        } else {
+            channelFuture = channel.write(retainedDup);
+        }
+        channelFuture.addListener(FIRE_EXCEPTION_ON_FAILURE);
     }
 
     public void writabilityChanged() {
@@ -1256,7 +1273,7 @@ final class MQTTConnection {
         MqttFixedHeader fixedHeader = new MqttFixedHeader(MqttMessageType.PUBACK, false, AT_MOST_ONCE,
                                                   false, 0);
         MqttPubAckMessage pubAckMessage = new MqttPubAckMessage(fixedHeader, from(messageID));
-        sendIfWritableElseDrop(pubAckMessage);
+        sendControlMessage(pubAckMessage);
     }
 
     void sendPubAck(int messageID, MqttReasonCodes.PubAck reasonCode) {
@@ -1267,14 +1284,14 @@ final class MQTTConnection {
             reasonCode.byteValue(), MqttProperties.NO_PROPERTIES);
         MqttPubAckMessage pubAckMessage = new MqttPubAckMessage(fixedHeader, variableHeader);
 
-        sendIfWritableElseDrop(pubAckMessage);
+        sendControlMessage(pubAckMessage);
     }
 
-    private void sendPubCompMessage(int messageID) {
+    void sendPubCompMessage(int messageID) {
         LOG.trace("Sending PUBCOMP message messageId: {}", messageID);
         MqttFixedHeader fixedHeader = new MqttFixedHeader(MqttMessageType.PUBCOMP, false, AT_MOST_ONCE, false, 0);
         MqttMessage pubCompMessage = new MqttMessage(fixedHeader, from(messageID));
-        sendIfWritableElseDrop(pubCompMessage);
+        sendControlMessage(pubCompMessage);
     }
 
     String getClientId() {

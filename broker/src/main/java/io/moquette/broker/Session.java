@@ -234,8 +234,7 @@ class Session {
         if (resendInflightOnTimeout) {
             inflightTimeouts.add(new InFlightPacket(pubRecPacketId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
         }
-        MqttMessage pubRel = MQTTConnection.pubrel(pubRecPacketId);
-        mqttConnection.sendIfWritableElseDrop(pubRel);
+        mqttConnection.sendPubRel(pubRecPacketId);
 
         if (resendingNonAcked) {
             resendInflightNotAcked();
@@ -457,12 +456,11 @@ class Session {
                 continue;
             }
             if (msg instanceof SessionRegistry.PubRelMarker) {
-                MqttMessage pubRel = MQTTConnection.pubrel(notAckPacketId);
                 if (resendInflightOnTimeout) {
                     LOG.info("Adding into inflight resend");
                     inflightTimeouts.add(new InFlightPacket(notAckPacketId, FLIGHT_BEFORE_RESEND_MS, inFlightSeqNumber.getAndIncrement()));
                 }
-                mqttConnection.sendIfWritableElseDrop(pubRel);
+                mqttConnection.sendPubRel(notAckPacketId);
             } else {
                 final PublishedMessage pubMsg = (PublishedMessage) msg;
                 final Topic topic = pubMsg.topic;

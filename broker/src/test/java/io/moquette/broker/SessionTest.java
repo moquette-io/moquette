@@ -6,6 +6,10 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.channel.embedded.EmbeddedChannel;
+import io.netty.handler.codec.mqtt.MqttMessage;
+import io.netty.handler.codec.mqtt.MqttMessageIdVariableHeader;
+import io.netty.handler.codec.mqtt.MqttMessageType;
+import io.netty.handler.codec.mqtt.MqttPublishMessage;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttSubscriptionOption;
 import io.netty.handler.codec.mqtt.MqttVersion;
@@ -22,7 +26,9 @@ import org.assertj.core.api.Assertions;
 
 import static io.moquette.BrokerConstants.*;
 import static io.moquette.broker.Session.INFINITE_EXPIRY;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SessionTest {
@@ -123,6 +129,46 @@ public class SessionTest {
     }
 
     @Test
+    public void testPubRelIsSentWhenChannelIsNotWritable() {
+        final ControllableWritableEmbeddedChannel channel = new ControllableWritableEmbeddedChannel();
+        final ISessionsRepository.SessionData data = new ISessionsRepository.SessionData(
+            CLIENT_ID, MqttVersion.MQTT_5, INFINITE_EXPIRY, Clock.systemDefaultZone());
+        final Session mqtt5Client = new Session(
+            data, true, new InMemoryQueue(), new Authorizator(new PermitAllAuthorizatorPolicy()));
+        final MQTTConnection mqtt5Connection = new MQTTConnection(
+            channel, new BrokerConfiguration(true, false, NO_BUFFER_FLUSH), null, null, null);
+        mqtt5Connection.assignSendQuota(new LimitedQuota(INFLIGHT_WINDOW_SIZE));
+        mqtt5Client.markConnecting();
+        mqtt5Client.bind(mqtt5Connection);
+        mqtt5Client.completeConnection();
+
+        final Topic destinationTopic = new Topic("/a/b");
+        final ByteBuf payload = ByteBufUtil.writeUtf8(UnpooledByteBufAllocator.DEFAULT, "QoS 2 message");
+        final SessionRegistry.PublishedMessage publishedMessage = new SessionRegistry.PublishedMessage(
+            destinationTopic, MqttQoS.EXACTLY_ONCE, payload, false, Instant.MAX);
+        mqtt5Client.sendPublishOnSessionAtQos(publishedMessage);
+        ReferenceCountUtil.release(payload);
+
+        final MqttPublishMessage publish = channel.flushOutbound().readOutbound();
+        assertNotNull(publish, "QoS 2 publish must be written while the channel is writable");
+        final int packetId = publish.variableHeader().packetId();
+        ReferenceCountUtil.release(publish);
+
+        channel.setWritable(false);
+        mqtt5Client.processPubRec(packetId);
+
+        final MqttMessage pubRel = channel.flushOutbound().readOutbound();
+        assertNotNull(pubRel, "PUBREL must be written even when the channel is not writable");
+        assertEquals(MqttMessageType.PUBREL, pubRel.fixedHeader().messageType());
+        assertEquals(packetId, ((MqttMessageIdVariableHeader) pubRel.variableHeader()).messageId());
+
+        channel.setWritable(true);
+        mqtt5Client.processPubComp(packetId);
+        assertEquals(INFLIGHT_WINDOW_SIZE, mqtt5Connection.sendQuota().availableSlots());
+        mqtt5Client.closeImmediately();
+    }
+
+    @Test
     public void testRemoveSubscription() {
         client.addSubscriptions(Arrays.asList(new Subscription(CLIENT_ID, new Topic("topic/one"), MqttSubscriptionOption.onlyFromQos(MqttQoS.AT_MOST_ONCE))));
         Assertions.assertThat(client.getSubscriptions()).hasSize(1);
@@ -139,5 +185,19 @@ public class SessionTest {
         client.markConnecting();
         client.bind(mqttConnection);
         client.completeConnection();
+    }
+
+    private static final class ControllableWritableEmbeddedChannel extends EmbeddedChannel {
+
+        private volatile boolean writable = true;
+
+        @Override
+        public boolean isWritable() {
+            return writable;
+        }
+
+        void setWritable(boolean writable) {
+            this.writable = writable;
+        }
     }
 }
