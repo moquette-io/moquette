@@ -238,6 +238,27 @@ public class MQTTConnectionPublishTest {
     }
 
     @Test
+    public void givenMappedTopicAliasWhenAliasOnlyPublishIsReceivedTwiceThenMappingIsPreserved() throws InterruptedException {
+        connectMqtt5AndVerifyAck(sut);
+
+        String topicName = "kitchen/blinds";
+        PostOffice.RouteResult pubResult = sut.processPublish(createPublishWithTopicNameAndTopicAlias(topicName, 10));
+        assertTrue(pubResult.isSuccess());
+        assertNotNull(forwardedPublishes.poll(1, TimeUnit.SECONDS));
+
+        for (int i = 0; i < 2; i++) {
+            pubResult = sut.processPublish(createPublishWithTopicNameAndTopicAlias("", 10));
+
+            assertTrue(pubResult.isSuccess());
+            assertTrue(channel.isOpen(), "Connection should remain open after alias-only publish " + (i + 1));
+            MqttPublishMessage reshapedPublish = forwardedPublishes.poll(1, TimeUnit.SECONDS);
+            assertNotNull(reshapedPublish, "Alias-only publish " + (i + 1) + " should be forwarded");
+            assertEquals(topicName, reshapedPublish.variableHeader().topicName());
+            verifyNotContainsProperty(reshapedPublish.variableHeader(), MqttProperties.MqttPropertyType.TOPIC_ALIAS);
+        }
+    }
+
+    @Test
     public void givenPublishMessageWithUnmappedTopicAliasAndEmptyTopicNameThenConnectionDisconnects() {
         connectMqtt5AndVerifyAck(sut);
 

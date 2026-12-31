@@ -1121,7 +1121,7 @@ final class MQTTConnection {
         Optional<String> mappedTopicName = aliasMappings.topicFromAlias(topicAliasTyped.value());
         if (mappedTopicName.isPresent()) {
             // already established a mapping for the Topic Alias
-            if (topicName != null) {
+            if (topicName != null && !topicName.isEmpty()) {
                 // contains a topic name then update the mapping
                 aliasMappings.update(topicName, topicAliasTyped.value());
             }
