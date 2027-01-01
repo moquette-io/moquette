@@ -42,6 +42,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.File;
+import java.net.SocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -188,6 +189,27 @@ public class SessionRegistryTest {
     @Test
     public void testDropSessionWithNotExistingClientId() {
         assertFalse(sut.dropSession(FAKE_CLIENT_ID, ANY_BOOLEAN), "Can't be successful when non existing clientId is passed");
+    }
+
+    @Test
+    public void testListConnectedClientsWithNonIpRemoteAddress()
+            throws ExecutionException, InterruptedException {
+        SocketAddress nonIpRemoteAddress = new SocketAddress() {};
+        EmbeddedChannel nonIpChannel = new EmbeddedChannel() {
+            @Override
+            public SocketAddress remoteAddress() {
+                return nonIpRemoteAddress;
+            }
+        };
+        MQTTConnection nonIpConnection =
+                createMQTTConnection(ALLOW_ANONYMOUS_AND_ZEROBYTE_CLIENT_ID, nonIpChannel);
+        MqttConnectMessage msg =
+                connMsg.clientId(FAKE_CLIENT_ID).protocolVersion(MqttVersion.MQTT_3_1_1).build();
+
+        nonIpConnection.processConnect(msg).completableFuture().get();
+        assertEqualsConnAck(CONNECTION_ACCEPTED, nonIpChannel.readOutbound());
+
+        assertTrue(sut.listConnectedClients().isEmpty());
     }
 
     @Test
