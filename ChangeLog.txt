@@ -1,3 +1,5 @@
+Version 0.18.4:
+
 Version 0.18.3:
    [fix] Fix segmented queues to do not overwrite metadata on the first and loose all references. (#1064)
    [fix] Avoid to persist subscriptions of clean start sessions and clean orphaned subscription. (#1063)
