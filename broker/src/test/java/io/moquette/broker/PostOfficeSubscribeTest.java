@@ -397,6 +397,28 @@ public class PostOfficeSubscribeTest {
             () -> assertFalse(connection.isConnected()));
     }
 
+    @Test
+    public void givenConnectedMQTT5ClientWhenSubscribeToSharedSubscriptionWithNoLocalThenProtocolErrorDisconnects() throws ExecutionException, InterruptedException {
+        connectAsMqtt5(connection);
+
+        MqttSubscriptionOption option = new MqttSubscriptionOption(MqttQoS.AT_LEAST_ONCE, true, false,
+            MqttSubscriptionOption.RetainedHandlingPolicy.SEND_AT_SUBSCRIBE);
+        MqttSubscribeMessage subscribe = MqttMessageBuilders.subscribe()
+            .addSubscription("$share/group/topic", option)
+            .messageId(1)
+            .build();
+
+        sut.subscribeClientToTopics(subscribe, FAKE_CLIENT_ID, "", connection);
+
+        Assertions.assertAll("Session and connection move in close state",
+            () -> {
+                MqttMessage disconnect = channel.readOutbound();
+                assertEquals(MqttReasonCodes.Disconnect.PROTOCOL_ERROR.byteValue(), ((MqttReasonCodeAndPropertiesVariableHeader) disconnect.variableHeader()).reasonCode());
+            },
+            () -> assertFalse(channel.isActive()),
+            () -> assertFalse(connection.isConnected()));
+    }
+
     @NotNull
     private static MqttSubscribeMessage createSubscribeWithSubscriptionIdentifiers(int... subscriptionIdentifiers) {
         final MqttProperties subscribeProperties = new MqttProperties();

@@ -424,6 +424,18 @@ class PostOffice {
                 return;
             }
 
+            // MQTT-3.8.3-4: it is a Protocol Error if the No Local option is set on a Shared Subscription.
+            Optional<MqttTopicSubscription> sharedSubscriptionWithNoLocal = ackingSubsriptions.stream()
+                .filter(SharedSubscriptionUtils::isSharedSubscription)
+                .filter(s -> s.option().isNoLocal())
+                .findFirst();
+            if (sharedSubscriptionWithNoLocal.isPresent()) {
+                LOG.info("{} requested No Local on shared subscription {}, disconnecting",
+                    clientID, sharedSubscriptionWithNoLocal.get().topicFilter());
+                session.disconnectFromBroker(MqttReasonCodes.Disconnect.PROTOCOL_ERROR);
+                return;
+            }
+
             List<Subscription> sharedSubscriptions = ackingSubsriptions.stream()
                 .filter(PostOffice::isNoFailure)
                 .filter(SharedSubscriptionUtils::isSharedSubscription)
