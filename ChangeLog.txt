@@ -1,4 +1,5 @@
 Version 0.19-SNAPSHOT:
+   [fix] Avoid ACL's single matcher (+) to accept as valid a multi matcher (#) in subscription. (#1073) 
    [fix] Fix an inverted condition in topic rewriter. (#1041)
    [feature] Added MQTT5 enhanced authentication support with SCRAM-SHA-256, via a pluggable ExtendedAuthenticator SPI and a new `moquette-scramauthenticator` module that loads users from `config/users.yaml`. (#993)
    [feature] Added method for message interceptors to get the original message. (#948)

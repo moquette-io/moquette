@@ -22,8 +22,8 @@ package io.moquette.broker.subscriptions;
 public class Token implements Comparable<Token> {
 
     static final Token EMPTY = new Token("");
-    static final Token MULTI = new Token("#");
-    static final Token SINGLE = new Token("+");
+    public static final Token MULTI = new Token("#");
+    public static final Token SINGLE = new Token("+");
     final String name;
 
     protected Token(String s) {
