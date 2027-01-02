@@ -19,6 +19,7 @@ import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttReasonCodeAndPropertiesVariableHeader;
 import io.netty.handler.codec.mqtt.MqttReasonCodes;
 import io.netty.handler.codec.mqtt.MqttSubAckMessage;
+import io.netty.handler.codec.mqtt.MqttSubscriptionOption;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -61,6 +62,19 @@ public class SharedSubscriptionTest extends AbstractSubscriptionIntegrationTest 
         verifyOfType(received, MqttMessageType.DISCONNECT);
         MqttReasonCodeAndPropertiesVariableHeader disconnectHeader = (MqttReasonCodeAndPropertiesVariableHeader) received.variableHeader();
         assertEquals(MqttReasonCodes.Disconnect.MALFORMED_PACKET.byteValue(), disconnectHeader.reasonCode());
+    }
+
+    @Test
+    public void givenClientSendingSharedSubscriptionWithNoLocalThenItIsDisconnectedWithProtocolError() throws InterruptedException {
+        connectLowLevel();
+
+        MqttSubscriptionOption option = new MqttSubscriptionOption(MqttQoS.AT_LEAST_ONCE, true, false,
+            MqttSubscriptionOption.RetainedHandlingPolicy.SEND_AT_SUBSCRIBE);
+        MqttMessage received = lowLevelClient.subscribeWithError("$share/grp/measures/temp", option);
+
+        verifyOfType(received, MqttMessageType.DISCONNECT);
+        MqttReasonCodeAndPropertiesVariableHeader disconnectHeader = (MqttReasonCodeAndPropertiesVariableHeader) received.variableHeader();
+        assertEquals(MqttReasonCodes.Disconnect.PROTOCOL_ERROR.byteValue(), disconnectHeader.reasonCode());
     }
 
     @Test

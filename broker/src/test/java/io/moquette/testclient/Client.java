@@ -41,6 +41,7 @@ import io.netty.handler.codec.mqtt.MqttPublishMessage;
 import io.netty.handler.codec.mqtt.MqttQoS;
 import io.netty.handler.codec.mqtt.MqttSubAckMessage;
 import io.netty.handler.codec.mqtt.MqttSubscribeMessage;
+import io.netty.handler.codec.mqtt.MqttSubscriptionOption;
 import io.netty.handler.codec.mqtt.MqttVersion;
 import io.netty.util.ReferenceCountUtil;
 import org.jetbrains.annotations.NotNull;
@@ -273,6 +274,19 @@ public class Client {
             .addSubscription(qos, topic)
             .build();
 
+        return doSubscribeAndReceiveResponse(subscribeMessage);
+    }
+
+    public MqttMessage subscribeWithError(String topic, MqttSubscriptionOption option) {
+        final MqttSubscribeMessage subscribeMessage = MqttMessageBuilders.subscribe()
+            .messageId(1)
+            .addSubscription(topic, option)
+            .build();
+
+        return doSubscribeAndReceiveResponse(subscribeMessage);
+    }
+
+    private MqttMessage doSubscribeAndReceiveResponse(MqttSubscribeMessage subscribeMessage) {
         doSubscribe(subscribeMessage);
         try {
             MqttMessage mqttMessage = this.receiveNextMessage(TIMEOUT_DURATION);

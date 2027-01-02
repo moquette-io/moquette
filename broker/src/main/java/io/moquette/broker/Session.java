@@ -624,7 +624,14 @@ class Session {
      * Disconnect the client from the broker, sending a disconnect and closing the connection
      * */
     public void disconnectFromBroker() {
-        mqttConnection.brokerDisconnect(MqttReasonCodes.Disconnect.MALFORMED_PACKET);
+        disconnectFromBroker(MqttReasonCodes.Disconnect.MALFORMED_PACKET);
+    }
+
+    /**
+     * Disconnect the client from the broker with the given reason code, sending a disconnect and closing the connection
+     * */
+    public void disconnectFromBroker(MqttReasonCodes.Disconnect reasonCode) {
+        mqttConnection.brokerDisconnect(reasonCode);
         disconnect();
     }
 
