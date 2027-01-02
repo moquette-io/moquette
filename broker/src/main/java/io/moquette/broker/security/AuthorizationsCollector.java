@@ -16,6 +16,7 @@
 
 package io.moquette.broker.security;
 
+import io.moquette.broker.subscriptions.Token;
 import io.moquette.broker.subscriptions.Topic;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -141,7 +142,7 @@ public class AuthorizationsCollector implements IAuthorizatorPolicy {
                 for (Authorization auth : m_patternAuthorizations) {
                     Topic substitutedTopic = new Topic(auth.topic.toString().replace("%c", clientValue).replace("%u", usernameValue));
                     if (auth.grant(permission)) {
-                        if (topic.match(substitutedTopic)) {
+                        if (ruleCovers(substitutedTopic, topic)) {
                             return true;
                         }
                     }
@@ -163,12 +164,43 @@ public class AuthorizationsCollector implements IAuthorizatorPolicy {
     private boolean matchACL(List<Authorization> auths, Topic topic, Authorization.Permission permission) {
         for (Authorization auth : auths) {
             if (auth.grant(permission)) {
-                if (topic.match(auth.topic)) {
+                if (ruleCovers(auth.topic, topic)) {
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    /**
+     * True if every topic matched by the requested topic/filter is also matched by the ACL rule.
+     * The rule's wildcards are applied to the request, never the other way round: a '+' in the rule covers a single
+     * concrete or '+' level of the request but never a '#', and a '#' in the request needs a '#' in the rule.
+     */
+    private static boolean ruleCovers(Topic ruleTopicFilter, Topic requestedTopicFilter) {
+        final List<Token> ruleTokens = ruleTopicFilter.getTokens();
+        final List<Token> requestTokens = requestedTopicFilter.getTokens();
+        for (int i = 0; i < ruleTokens.size(); i++) {
+            final Token ruleToken = ruleTokens.get(i);
+            // rules token has a # (and must be last) token, so could short circuit the verification
+            if (Token.MULTI.equals(ruleToken)) {
+                return true;
+            }
+            if (i >= requestTokens.size()) {
+                return false;
+            }
+            final Token requestToken = requestTokens.get(i);
+            if (Token.SINGLE.equals(ruleToken)) {
+                if (Token.MULTI.equals(requestToken)) {
+                    // this is an invalid case the + token rule can't match
+                    // a # token on requested filter
+                    return false;
+                }
+            } else if (!ruleToken.equals(requestToken)) {
+                return false;
+            }
+        }
+        return ruleTokens.size() == requestTokens.size();
     }
 
     private boolean isNotEmpty(String client) {
