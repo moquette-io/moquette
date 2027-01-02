@@ -1,4 +1,5 @@
 Version 0.18.4:
+   [fix] Avoid ACL's single matcher (+) to accept as valid a multi matcher (#) in subscription. (#1073)
 
 Version 0.18.3:
    [fix] Fix segmented queues to do not overwrite metadata on the first and loose all references. (#1064)

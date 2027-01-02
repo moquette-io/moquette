@@ -43,6 +43,10 @@ public class Authorization {
         this.permission = permission;
     }
 
+    /**
+     * Verify if this Authorization has a permission compatible with the
+     * {@code desideredPermission}.
+     * */
     public boolean grant(Permission desiredPermission) {
         return permission == desiredPermission || permission == READWRITE;
     }
