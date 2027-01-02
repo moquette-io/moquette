@@ -249,4 +249,33 @@ public class AuthorizationsCollectorTest {
         assertTrue(authorizator.canRead(new Topic("/weather/windspeed"), "bob", "c1"));
         assertTrue(authorizator.canRead(new Topic("/weather/windspeed"), "bob", "+"));
     }
+
+    @Test
+    public void givenReadACLOnSingleLevelWildcardWhenSubscribingToMultiLevelWildcardThenIsDenied() throws ParseException {
+        // GHSA-gcfq-2h78-7hfj: a rule "sensor/+" must not let a client subscribe to "sensor/#" or "sensor/+/#",
+        // which would also match topics deeper than the ones granted.
+        authorizator.parse("topic read sensor/+");
+
+        // Controls: what the rule grants must still be allowed.
+        assertTrue(authorizator.canRead(new Topic("sensor/+"), "alice", "c1"));
+        assertTrue(authorizator.canRead(new Topic("sensor/temp"), "alice", "c1"));
+
+        // Deeper topics are not granted.
+        assertFalse(authorizator.canRead(new Topic("sensor/beta/telemetry"), "alice", "c1"));
+
+        // Multi-level wildcards cover more than the rule.
+        assertFalse(authorizator.canRead(new Topic("sensor/#"), "alice", "c1"));
+        assertFalse(authorizator.canRead(new Topic("sensor/+/#"), "alice", "c1"));
+        assertFalse(authorizator.canRead(new Topic("#"), "alice", "c1"));
+    }
+
+    @Test
+    public void givenReadACLOnMultiLevelWildcardWhenSubscribingToMultiLevelWildcardThenIsGranted() throws ParseException {
+        authorizator.parse("topic read sensor/#");
+
+        assertTrue(authorizator.canRead(new Topic("sensor/#"), "alice", "c1"));
+        assertTrue(authorizator.canRead(new Topic("sensor/+/#"), "alice", "c1"));
+        assertTrue(authorizator.canRead(new Topic("sensor/beta/telemetry"), "alice", "c1"));
+        assertFalse(authorizator.canRead(new Topic("#"), "alice", "c1"));
+    }
 }
