@@ -16,6 +16,8 @@
 package io.moquette.broker;
 
 import io.moquette.BrokerConstants;
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.persistence.EnqueuedMessageValueType;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
@@ -52,8 +54,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.Collection;
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -97,6 +99,7 @@ public class SessionRegistryTest {
     protected ForwardableClock slidingClock = new ForwardableClock(pointInTimeFixedClock);
     protected ISessionsRepository sessionRepository;
     private ISubscriptionsDirectory subscriptions;
+    private Settings brokerSettings;
 
     @BeforeEach
     public void setUp() {
@@ -104,7 +107,11 @@ public class SessionRegistryTest {
 
         scheduler = Executors.newScheduledThreadPool(1);
 
-        createMQTTConnection(ALLOW_ANONYMOUS_AND_ZEROBYTE_CLIENT_ID);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        brokerSettings = Settings.from(rawConfig);
+
+        createMQTTConnection(ALLOW_ANONYMOUS_AND_ZEROBYTE_CLIENT_ID, brokerSettings);
     }
 
     @AfterEach
@@ -112,12 +119,12 @@ public class SessionRegistryTest {
         scheduler.shutdown();
     }
 
-    private void createMQTTConnection(BrokerConfiguration config) {
+    private void createMQTTConnection(BrokerConfiguration config, final Settings settings) {
         channel = new EmbeddedChannel();
-        connection = createMQTTConnection(config, channel);
+        connection = createMQTTConnection(config, channel, settings);
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel) {
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, final Settings settings) {
         IAuthenticator mockAuthenticator = new MockAuthenticator(singleton(FAKE_CLIENT_ID),
                                                                  singletonMap(TEST_USER, TEST_PWD));
 
@@ -134,7 +141,7 @@ public class SessionRegistryTest {
         sut = new SessionRegistry(subscriptions, sessionRepository, queueRepository, permitAll, scheduler, slidingClock, GLOBAL_SESSION_EXPIRY_SECONDS, loopsGroup, mp);
         final PostOffice postOffice = new PostOffice(subscriptions,
             new MemoryRetainedRepository(), sut, sessionRepository, ConnectionTestUtils.NO_OBSERVERS_INTERCEPTOR, permitAll, loopsGroup, mp);
-        return new MQTTConnection(channel, config, mockAuthenticator, sut, postOffice);
+        return new MQTTConnection(channel, config, mockAuthenticator, sut, postOffice, settings);
     }
 
     @Test
@@ -154,7 +161,7 @@ public class SessionRegistryTest {
 
         // Exercise, reconnect
         EmbeddedChannel anotherChannel = new EmbeddedChannel();
-        MQTTConnection anotherConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZEROBYTE_CLIENT_ID, anotherChannel);
+        MQTTConnection anotherConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZEROBYTE_CLIENT_ID, anotherChannel, brokerSettings);
         final SessionRegistry.SessionCreationResult result = sut.createOrReopenSession(msg, FAKE_CLIENT_ID, anotherConnection.getUsername());
 
         // Verify
@@ -175,7 +182,7 @@ public class SessionRegistryTest {
         // second connect with clean session false
         EmbeddedChannel anotherChannel = new EmbeddedChannel();
         MQTTConnection anotherConnection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZEROBYTE_CLIENT_ID,
-                                                                anotherChannel);
+                                                                anotherChannel, Settings.from(ALLOW_ANONYMOUS_AND_ZEROBYTE_CLIENT_ID.config()));
         MqttConnectMessage secondConnMsg = MqttMessageBuilders.connect()
             .clientId(FAKE_CLIENT_ID)
             .protocolVersion(MqttVersion.MQTT_3_1)

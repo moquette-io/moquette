@@ -87,7 +87,7 @@ public class SessionTakeoverQueuedMessagesTest {
     @BeforeEach
     public void setUp() throws Exception {
         Properties props = IntegrationUtils.prepareTestProperties(IntegrationUtils.tempH2Path(tempFolder));
-        props.put(IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
+        props.put(IConfig.ALLOW_ANONYMOUS.key(), "false");
         // ACL file: only "victim" can read the secret topic, only "publisher" can write it, "attacker" has no grants
         final Path aclFile = IntegrationUtils.writeAclFile(tempFolder.resolve("acl.conf"),
             "user victim",

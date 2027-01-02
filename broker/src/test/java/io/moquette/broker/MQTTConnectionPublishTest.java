@@ -16,6 +16,8 @@
 package io.moquette.broker;
 
 import io.moquette.BrokerConstants;
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
@@ -45,6 +47,8 @@ import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
@@ -91,7 +95,7 @@ public class MQTTConnectionPublishTest {
 
         scheduler = Executors.newScheduledThreadPool(1);
 
-        createMQTTConnection(config);
+        createMQTTConnection(config, Settings.from(config.config()));
 
         payload = Unpooled.copiedBuffer("Hello MQTT world!".getBytes(UTF_8));
     }
@@ -102,13 +106,13 @@ public class MQTTConnectionPublishTest {
         scheduler.shutdown();
     }
 
-    private void createMQTTConnection(BrokerConfiguration config) {
+    private void createMQTTConnection(BrokerConfiguration config, final Settings brokerSettings) {
         channel = new EmbeddedChannel();
         NettyUtils.clientID(channel, "test_client");
-        sut = createMQTTConnection(config, channel);
+        sut = createMQTTConnection(config, channel, brokerSettings);
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel) {
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, final Settings brokerSettings) {
         IAuthenticator mockAuthenticator = new MockAuthenticator(singleton(FAKE_CLIENT_ID),
                                                                  singletonMap(TEST_USER, TEST_PWD));
 
@@ -149,7 +153,7 @@ public class MQTTConnectionPublishTest {
                 return null;
             }
         };
-        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, postOffice);
+        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, postOffice, brokerSettings);
     }
 
     static ISessionsRepository memorySessionsRepository() {
@@ -257,7 +261,9 @@ public class MQTTConnectionPublishTest {
                 NO_BUFFER_FLUSH, BrokerConstants.INFLIGHT_WINDOW_SIZE,
             DISABLED_TOPIC_ALIAS);
         // Overwrite the existing connection with new with topic alias disabled
-        createMQTTConnection(config);
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        createMQTTConnection(config, Settings.from(rawConfig));
 
         connectMqtt5AndVerifyAck(sut);
 

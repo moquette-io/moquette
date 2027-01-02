@@ -1,5 +1,7 @@
 package io.moquette.broker;
 
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
@@ -18,6 +20,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -59,7 +63,11 @@ public class SessionDisconnectPubackTest {
             interceptor, authorizator, loops, metrics);
         MockAuthenticator authenticator = new MockAuthenticator(Collections.singleton(CLIENT_ID), Collections.emptyMap());
         BrokerConfiguration brokerConfig = new BrokerConfiguration(true, true, NO_BUFFER_FLUSH);
-        connection = new MQTTConnection(new EmbeddedChannel(), brokerConfig, authenticator, sessionsRegistry, postOffice);
+        
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        Settings brokerSettings = Settings.from(rawConfig);
+        connection = new MQTTConnection(new EmbeddedChannel(), brokerConfig, authenticator, sessionsRegistry, postOffice, brokerSettings);
     }
 
     @AfterEach

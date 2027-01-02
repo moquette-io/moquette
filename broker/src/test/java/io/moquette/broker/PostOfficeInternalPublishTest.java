@@ -15,6 +15,8 @@
  */
 package io.moquette.broker;
 
+import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.Settings;
 import io.moquette.broker.security.PermitAllAuthorizatorPolicy;
 import io.moquette.broker.subscriptions.CTrieSubscriptionDirectory;
 import io.moquette.broker.subscriptions.ISubscriptionsDirectory;
@@ -29,6 +31,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -36,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 
 import static io.moquette.broker.MQTTConnectionPublishTest.memorySessionsRepository;
 import static io.moquette.BrokerConstants.NO_BUFFER_FLUSH;
+import static io.moquette.broker.PostOfficePublishTest.ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS;
 import static io.moquette.broker.PostOfficeUnsubscribeTest.CONFIG;
 
 import io.moquette.metrics.MetricsProvider;
@@ -63,16 +68,23 @@ public class PostOfficeInternalPublishTest {
     private MockAuthenticator mockAuthenticator;
     private static final BrokerConfiguration ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID =
         new BrokerConfiguration(true, true, NO_BUFFER_FLUSH);
+    public static final Settings BROKER_SETTINGS;    
     private MemoryRetainedRepository retainedRepository;
     private MemoryQueueRepository queueRepository;
     private ScheduledExecutorService scheduler;
+    
+    static {
+        Map<String, String> rawConfig = new HashMap<>();
+        rawConfig.put(IConfig.ALLOW_ANONYMOUS.key(), Boolean.TRUE.toString());
+        BROKER_SETTINGS = Settings.from(rawConfig);
+    }
 
     @BeforeEach
     public void setUp() throws ExecutionException, InterruptedException {
         initPostOfficeAndSubsystems();
 
         mockAuthenticator = new MockAuthenticator(singleton(FAKE_CLIENT_ID), singletonMap(TEST_USER, TEST_PWD));
-        connection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID);
+        connection = createMQTTConnection(ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID, ALLOW_ANONYMOUS_AND_ZERO_BYTES_CLID_BS);
 
         connectMessage = ConnectionTestUtils.buildConnect(FAKE_CLIENT_ID);
 
@@ -85,13 +97,13 @@ public class PostOfficeInternalPublishTest {
         scheduler.shutdown();
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config) {
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, final Settings brokerSettings) {
         channel = new EmbeddedChannel();
-        return createMQTTConnection(config, channel);
+        return createMQTTConnection(config, channel, brokerSettings);
     }
 
-    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel) {
-        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut);
+    private MQTTConnection createMQTTConnection(BrokerConfiguration config, Channel channel, final Settings brokerSettings) {
+        return new MQTTConnection(channel, config, mockAuthenticator, sessionRegistry, sut, brokerSettings);
     }
 
     private void initPostOfficeAndSubsystems() {
@@ -302,7 +314,7 @@ public class PostOfficeInternalPublishTest {
         connection.processDisconnect(null);
         assertEquals(1, subscriptions.size());
 
-        MQTTConnection anotherConn = createMQTTConnection(CONFIG);
+        MQTTConnection anotherConn = createMQTTConnection(CONFIG, BROKER_SETTINGS);
 
         MqttConnectMessage connectMessage = MqttMessageBuilders.connect()
             .clientId(FAKE_CLIENT_ID)

@@ -40,7 +40,7 @@ public class BrokerConfigurationTest {
     @Test
     public void configureAllowAnonymous() {
         Properties properties = new Properties();
-        properties.put(BrokerConstants.ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
+        properties.put(IConfig.ALLOW_ANONYMOUS.key(), "false");
         MemoryConfig config = new MemoryConfig(properties);
         BrokerConfiguration brokerConfiguration = new BrokerConfiguration(config);
         assertFalse(brokerConfiguration.isAllowAnonymous());

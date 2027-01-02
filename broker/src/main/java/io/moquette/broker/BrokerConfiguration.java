@@ -17,13 +17,14 @@ package io.moquette.broker;
 
 import io.moquette.BrokerConstants;
 import io.moquette.broker.config.IConfig;
+import io.moquette.broker.config.MemoryConfig;
 
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Properties;
 
 class BrokerConfiguration {
 
-    private final boolean allowAnonymous;
     private final boolean peerCertificateAsUsername;
     private final boolean allowZeroByteClientId;
     private final boolean checkRetainSource;
@@ -32,9 +33,10 @@ class BrokerConfiguration {
     // integer max value means that the property is unset
     private int receiveMaximum;
     private Optional<Integer> serverKeepAlive = Optional.empty();
+    private IConfig config;
 
     BrokerConfiguration(IConfig props) {
-        allowAnonymous = props.boolProp(BrokerConstants.ALLOW_ANONYMOUS_PROPERTY_NAME, true);
+        this.config = props;
         peerCertificateAsUsername = props.boolProp(IConfig.PEER_CERTIFICATE_AS_USERNAME, false);
         allowZeroByteClientId = props.boolProp(BrokerConstants.ALLOW_ZERO_BYTE_CLIENT_ID_PROPERTY_NAME, false);
         checkRetainSource = props.boolProp(IConfig.CHECK_RETAIN_SOURCE_PROPERTY_NAME, true);
@@ -103,7 +105,8 @@ class BrokerConfiguration {
     public BrokerConfiguration(boolean allowAnonymous, boolean peerCertificateAsUsername, boolean allowZeroByteClientId,
                                int bufferFlushMillis, int receiveMaximum,
                                int topicAliasMaximum) {
-        this.allowAnonymous = allowAnonymous;
+        this.config = new MemoryConfig(new Properties());
+        this.config.setProperty(IConfig.ALLOW_ANONYMOUS.key(), Boolean.valueOf(allowAnonymous).toString());
         this.peerCertificateAsUsername = peerCertificateAsUsername;
         this.allowZeroByteClientId = allowZeroByteClientId;
         this.checkRetainSource = true;
@@ -111,9 +114,13 @@ class BrokerConfiguration {
         this.receiveMaximum = receiveMaximum;
         this.topicAliasMaximum = topicAliasMaximum;
     }
+    
+    public IConfig config() {
+        return config;
+    }
 
     public boolean isAllowAnonymous() {
-        return allowAnonymous;
+        return config.boolProp(IConfig.ALLOW_ANONYMOUS.key(), true);
     }
 
     public boolean isPeerCertificateAsUsername() {

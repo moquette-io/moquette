@@ -74,7 +74,7 @@ public class SessionTakeoverQueuedMessagesMqtt5Test extends AbstractServerIntegr
     @Override
     protected void startServer(String dbPath) throws IOException {
         Properties props = IntegrationUtils.prepareTestProperties(dbPath);
-        props.put(IConfig.ALLOW_ANONYMOUS_PROPERTY_NAME, "false");
+        props.put(IConfig.ALLOW_ANONYMOUS.key(), "false");
         // ACL file: only "victim" can read the secret topic, only "publisher" can write it, "attacker" has no grants
         final Path aclFile = IntegrationUtils.writeAclFile(tempFolder.resolve("acl.conf"),
             "user victim",
