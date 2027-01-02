@@ -37,6 +37,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CharsetDecoder;
@@ -81,6 +82,7 @@ final class MQTTConnection {
     private final PostOffice postOffice;
     private final int topicAliasMaximum;
     private volatile boolean connected;
+    private volatile boolean closing;
     private final AtomicInteger lastPacketId = new AtomicInteger(0);
     private Session bindedSession;
     private int protocolVersion;
@@ -129,6 +131,11 @@ final class MQTTConnection {
 
     void handleMessage(MqttMessage msg) {
         MqttMessageType messageType = msg.fixedHeader().messageType();
+        if (closing) {
+            // The connection is already being rejected and closed; the caller releases the message.
+            LOG.debug("Ignoring MQTT message {} received on a closing connection", messageType);
+            return;
+        }
         LOG.debug("Received MQTT message, type: {}", messageType);
         switch (messageType) {
             case CONNECT:
@@ -416,16 +423,12 @@ final class MQTTConnection {
                 builder.reasonString("User credentials provided are not recognized as valid");
                 abortConnectionV5(CONNECTION_REFUSED_BAD_USERNAME_OR_PASSWORD, builder);
                 connectionStatus = ConnectionStatus.AUTHENTICATION_FAILED;
-
-                channel.close().addListener(CLOSE_ON_FAILURE);
                 return PostOffice.RouteResult.failed(clientId);
             }
         } else {
             if (!login(msg, clientId)) {
                 abortConnection(CONNECTION_REFUSED_BAD_USER_NAME_OR_PASSWORD);
                 connectionStatus = ConnectionStatus.AUTHENTICATION_FAILED;
-                
-                channel.close().addListener(CLOSE_ON_FAILURE);
                 return PostOffice.RouteResult.failed(clientId);
             }
         }
@@ -728,8 +731,7 @@ final class MQTTConnection {
         MqttConnAckMessage badProto = MqttMessageBuilders.connAck()
             .returnCode(returnCode)
             .sessionPresent(false).build();
-        channel.writeAndFlush(badProto).addListener(FIRE_EXCEPTION_ON_FAILURE);
-        channel.close().addListener(CLOSE_ON_FAILURE);
+        writeConnAckAndClose(badProto);
     }
 
     private void abortConnectionV5(MqttConnectReturnCode returnCode, ConnAckPropertiesBuilder propertiesBuilder) {
@@ -737,8 +739,21 @@ final class MQTTConnection {
             .returnCode(returnCode)
             .properties(propertiesBuilder.build())
             .sessionPresent(false).build();
-        channel.writeAndFlush(badProto).addListener(FIRE_EXCEPTION_ON_FAILURE);
-        channel.close().addListener(CLOSE_ON_FAILURE);
+        writeConnAckAndClose(badProto);
+    }
+
+    private void writeConnAckAndClose(MqttConnAckMessage connAck) {
+        // Stop dispatching inbound messages before sending the rejection: anything the client
+        // sends while the CONNACK write is pending must not be processed on this connection.
+        closing = true;
+        channel.writeAndFlush(connAck)
+            .addListener(
+                future -> {
+                    if (!future.isSuccess()) {
+                        LOG.warn("Failed to write rejected CONNACK. Closing the connection.", future.cause());
+                    }
+                    channel.close().addListener(CLOSE_ON_FAILURE);
+                });
     }
 
     private boolean login(MqttConnectMessage msg, final String clientId) {
@@ -767,7 +782,7 @@ final class MQTTConnection {
             }
         }
 
-        if (!authenticator.checkValid(clientId, userName, pwd)) {
+        if (!authenticator.checkValid(clientId, userName, pwd, remoteAddress())) {
             LOG.info("Authenticator has rejected the MQTT credentials CId={}, username={}", clientId, userName);
             return false;
         }
@@ -1322,7 +1337,10 @@ final class MQTTConnection {
     }
 
     InetSocketAddress remoteAddress() {
-        return (InetSocketAddress) channel.remoteAddress();
+        SocketAddress remoteAddress = channel.remoteAddress();
+        return remoteAddress instanceof InetSocketAddress
+                ? (InetSocketAddress) remoteAddress
+                : null;
     }
 
     public void readCompleted() {
